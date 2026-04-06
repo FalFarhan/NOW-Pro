@@ -1,0 +1,2844 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+    />
+    <title>Gleason Map - Azimuthal Equidistant</title>
+
+    <!-- OpenLayers CSS -->
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/ol@v9.1.0/ol.css"
+    />
+    <!-- ol-ext CSS -->
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/ol-ext@4.0.15/dist/ol-ext.min.css"
+    />
+    <!-- TailwindCSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            colors: {
+              glass: "rgba(255, 255, 255, 0.15)",
+              "glass-dark": "rgba(0, 0, 0, 0.5)",
+              "glass-border": "rgba(255, 255, 255, 0.2)",
+            },
+          },
+        },
+      };
+    </script>
+    <!-- Phosphor Icons -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+
+    <!-- Proj4js and OpenLayers -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.11.0/proj4.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/ol@v9.1.0/dist/ol.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/ol-ext@4.0.15/dist/ol-ext.min.js"></script>
+    <!-- Moment.js for Hijri Date -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/moment.js/2.29.4/moment.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/moment-hijri/2.1.2/moment-hijri.min.js"></script>
+    <style>
+      body,
+      html {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background-color: #000;
+        overflow: hidden;
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica,
+          Arial, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      #map {
+        width: 100%;
+        height: 100%;
+        position: absolute;
+        top: 0;
+        left: 0;
+        z-index: 1;
+      }
+
+      .ol-zoom,
+      .ol-attribution {
+        display: none;
+      } /* Hide default controls */
+
+      .ui-layer {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        z-index: 10;
+        pointer-events: none;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 40px 20px 20px 20px;
+      }
+      .glass-panel {
+        background: rgba(0, 0, 0, 0.65);
+        backdrop-filter: blur(16px);
+        -webkit-backdrop-filter: blur(16px);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 16px;
+        color: white;
+        box-shadow: 0 4px 30px rgba(0, 0, 0, 0.3);
+      }
+
+      .floating-ui {
+        position: absolute;
+        z-index: 20;
+      }
+
+      .search-input {
+        background: rgba(255, 255, 255, 0.1);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        color: white;
+        border-radius: 8px;
+        padding: 8px 12px;
+        width: 100%;
+        outline: none;
+      }
+      .search-input::placeholder {
+        color: rgba(255, 255, 255, 0.5);
+      }
+
+      /* Night Layer: darker with sharper terminator */
+      .day-night-layer {
+        filter: blur(5px);
+        opacity: 0.97 !important;
+      }
+
+      /* Enhancing Clouds Layer */
+      .clouds-layer {
+        filter: contrast(1.2) brightness(1.2)
+          drop-shadow(0 0 10px rgba(255, 255, 255, 0.2));
+        mix-blend-mode: screen;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="map"></div>
+
+    <!-- UI Overlay -->
+    <div class="ui-layer">
+      <!-- Top Bar: Search and Weather -->
+      <div
+        class="flex justify-between items-start pointer-events-none w-full gap-2"
+      >
+        <!-- Search Box -->
+        <div class="glass-panel pointer-events-auto flex-grow flex flex-col">
+          <div class="flex items-center gap-2 p-3">
+            <i class="ph ph-magnifying-glass text-xl text-gray-400"></i>
+            <input
+              type="text"
+              id="flightSearch"
+              placeholder="Search Airline or Callsign..."
+              oninput="filterFlights()"
+              class="bg-transparent text-white outline-none w-full placeholder-gray-400 font-light"
+              autocomplete="off"
+              list="liveFlightsOptions"
+            />
+            <datalist id="liveFlightsOptions"></datalist>
+          </div>
+          <div
+            id="search-results"
+            class="text-xs text-gray-400 px-4 pb-2 hidden"
+          >
+            Found <span id="search-count" class="text-white">0</span> matching
+            flights
+          </div>
+        </div>
+
+        <!-- Weather Widget -->
+        <div
+          class="glass-panel pointer-events-auto p-3 flex flex-col items-center justify-center min-w-[80px]"
+        >
+          <i
+            class="ph ph-sun text-2xl text-yellow-400 mb-1"
+            id="weather-icon"
+          ></i>
+          <span id="temp" class="text-lg font-light">--°C</span>
+          <span
+            id="weather-loc"
+            class="text-[9px] text-gray-400 uppercase tracking-wider mt-1"
+            >Locating</span
+          >
+        </div>
+      </div>
+
+      <!-- Flight Details Popup -->
+      <div
+        id="flight-popup"
+        class="pointer-events-auto p-4 hidden flex-col w-11/12 max-w-md absolute bottom-24 left-1/2 transform -translate-x-1/2 transition-all rounded-3xl bg-black/10 backdrop-blur-2xl border border-white/20 shadow-2xl z-50"
+      >
+        <div class="flex justify-between items-start mb-2">
+          <div class="flex items-center gap-3">
+            <i
+              class="ph-fill ph-airplane-tilt text-3xl text-blue-400 drop-shadow-lg"
+            ></i>
+            <div>
+              <div
+                id="fp-callsign"
+                class="text-xl font-bold text-white leading-tight"
+              >
+                --
+              </div>
+              <div
+                id="fp-country"
+                class="text-xs text-gray-300 uppercase tracking-wide"
+              >
+                --
+              </div>
+            </div>
+          </div>
+          <button
+            onclick="closePopup()"
+            class="text-gray-400 hover:text-white bg-white/5 p-1.5 rounded-full backdrop-blur-md transition"
+          >
+            <i class="ph ph-x"></i>
+          </button>
+        </div>
+
+        <div
+          class="flex justify-between items-center bg-white/5 rounded-xl p-3 my-2 border border-white/5"
+        >
+          <div class="flex flex-col items-start w-[40%]">
+            <span
+              class="text-[9px] text-gray-400 uppercase tracking-widest mb-0.5"
+              >Origin</span
+            >
+            <span
+              id="fp-origin"
+              class="text-sm font-semibold text-white truncate w-full"
+              title=""
+              >--</span
+            >
+          </div>
+          <div
+            class="w-[20%] flex flex-col items-center justify-center text-gray-400"
+          >
+            <div
+              class="w-full text-center border-b border-dashed border-gray-500 mb-1 relative"
+            >
+              <i
+                class="ph-fill ph-airplane-in-flight absolute -top-2 left-1/2 transform -translate-x-1/2 text-gray-300"
+              ></i>
+            </div>
+            <span
+              id="fp-duration"
+              class="text-[8px] mt-1 tracking-widest text-green-400 font-bold"
+              >LIVE</span
+            >
+          </div>
+          <div class="flex flex-col items-end w-[40%] text-right">
+            <span
+              class="text-[9px] text-gray-400 uppercase tracking-widest mb-0.5"
+              >Destination</span
+            >
+            <span
+              id="fp-dest"
+              class="text-sm font-semibold text-white truncate w-full"
+              title=""
+              >--</span
+            >
+          </div>
+        </div>
+
+        <div
+          class="flex justify-around items-center pt-2 border-t border-white/10 mt-1"
+        >
+          <div class="text-center">
+            <div class="text-[9px] text-gray-400 uppercase tracking-widest">
+              Altitude
+            </div>
+            <div id="fp-alt" class="text-base font-light text-white">
+              -- <span class="text-xs text-blue-300">m</span>
+            </div>
+          </div>
+          <div class="w-px h-8 bg-white/10"></div>
+          <div class="text-center">
+            <div class="text-[9px] text-gray-400 uppercase tracking-widest">
+              Speed
+            </div>
+            <div id="fp-speed" class="text-base font-light text-white">
+              -- <span class="text-xs text-blue-300">m/s</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Settings Modal (Replacing Profile) -->
+      <div
+        id="settings-modal"
+        class="glass-panel pointer-events-auto absolute bottom-24 left-1/2 transform -translate-x-1/2 w-11/12 max-w-sm p-4 hidden flex-col z-50 transition-all"
+      >
+        <div class="flex justify-between items-center mb-4">
+          <h2
+            class="text-base font-semibold text-white tracking-wide uppercase"
+          >
+            Settings / الإعدادات
+          </h2>
+          <button
+            onclick="
+              document.getElementById('settings-modal').classList.add('hidden')
+            "
+            class="text-gray-400 hover:text-white"
+          >
+            <i class="ph ph-x"></i>
+          </button>
+        </div>
+
+        <div class="mb-4">
+          <div class="text-[10px] text-gray-400 uppercase tracking-widest mb-2">
+            Language / اللغة
+          </div>
+          <div class="flex gap-2">
+            <button
+              onclick="toggleLanguage()"
+              id="lang-toggle-btn"
+              class="w-full p-3 bg-white/5 border border-white/10 rounded-lg text-sm text-left flex justify-between items-center hover:bg-white/10 transition"
+            >
+              <span class="font-medium">English / العربية</span>
+              <i class="ph ph-translate text-lg text-blue-400"></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="mb-4">
+          <div class="text-[10px] text-gray-400 uppercase tracking-widest mb-2">
+            Visible Features
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-white">
+            <button
+              onclick="toggleFeatureVisibility('flights')"
+              class="p-2 bg-white/5 border border-white/10 rounded-lg text-xs text-left flex justify-between items-center hover:bg-white/10 transition"
+            >
+              <span>Flights</span
+              ><i
+                id="toggle-vis-flights"
+                class="ph-fill ph-check-circle text-lg text-blue-400"
+              ></i>
+            </button>
+            <button
+              onclick="toggleFeatureVisibility('weather')"
+              class="p-2 bg-white/5 border border-white/10 rounded-lg text-xs text-left flex justify-between items-center hover:bg-white/10 transition"
+            >
+              <span>Weather</span
+              ><i
+                id="toggle-vis-weather"
+                class="ph-fill ph-check-circle text-lg text-blue-400"
+              ></i>
+            </button>
+            <button
+              onclick="toggleFeatureVisibility('daynight')"
+              class="p-2 bg-white/5 border border-white/10 rounded-lg text-xs text-left flex justify-between items-center hover:bg-white/10 transition"
+            >
+              <span>Day/Night</span
+              ><i
+                id="toggle-vis-daynight"
+                class="ph-fill ph-check-circle text-lg text-blue-400"
+              ></i>
+            </button>
+            <button
+              onclick="toggleFeatureVisibility('qibla')"
+              class="p-2 bg-white/5 border border-white/10 rounded-lg text-xs text-left flex justify-between items-center hover:bg-white/10 transition"
+            >
+              <span>Qibla</span
+              ><i
+                id="toggle-vis-qibla"
+                class="ph-fill ph-check-circle text-lg text-blue-400"
+              ></i>
+            </button>
+            <button
+              onclick="toggleFeatureVisibility('citylights')"
+              class="p-2 bg-white/5 border border-white/10 rounded-lg text-xs text-left flex justify-between items-center hover:bg-white/10 transition"
+            >
+              <span>City Lights</span
+              ><i
+                id="toggle-vis-citylights"
+                class="ph-fill ph-circle text-lg text-gray-500"
+              ></i>
+            </button>
+          </div>
+        </div>
+
+        <div class="mb-4">
+          <div class="text-[10px] text-gray-400 uppercase tracking-widest mb-2">
+            Map Style
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <button
+              onclick="setBaseMap('dark')"
+              class="p-2 bg-white/5 border border-white/10 rounded-lg text-xs hover:bg-white/10 transition flex flex-col items-center gap-1 text-white"
+            >
+              <i class="ph-fill ph-moon text-lg"></i> Dark
+            </button>
+            <button
+              onclick="setBaseMap('satellite')"
+              class="p-2 bg-white/5 border border-white/10 rounded-lg text-xs hover:bg-white/10 transition flex flex-col items-center gap-1 text-white"
+            >
+              <i
+                class="ph-fill ph-globe-hemisphere-east text-lg text-blue-400"
+              ></i>
+              Sat
+            </button>
+            <button
+              onclick="setBaseMap('terrain')"
+              class="p-2 bg-white/5 border border-white/10 rounded-lg text-xs hover:bg-white/10 transition flex flex-col items-center gap-1 text-white"
+            >
+              <i class="ph-fill ph-mountains text-lg text-green-400"></i>
+              Terrain
+            </button>
+          </div>
+        </div>
+
+        <div class="mb-4">
+          <div class="text-[10px] text-gray-400 uppercase tracking-widest mb-2">
+            Units Preferences
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-white">
+            <button
+              onclick="toggleSpeedUnit()"
+              class="p-2 bg-white/5 border border-white/10 rounded-lg text-xs text-left flex justify-between items-center hover:bg-white/10 transition"
+            >
+              <span id="unit-speed-label">Speed: m/s</span
+              ><i class="ph ph-swap text-gray-400"></i>
+            </button>
+            <button
+              onclick="toggleTempUnit()"
+              class="p-2 bg-white/5 border border-white/10 rounded-lg text-xs text-left flex justify-between items-center hover:bg-white/10 transition"
+            >
+              <span id="unit-temp-label">Temp: °C</span
+              ><i class="ph ph-swap text-gray-400"></i>
+            </button>
+          </div>
+        </div>
+
+        <div
+          class="text-[10px] text-gray-500 text-center uppercase tracking-widest mt-2 border-t border-white/10 pt-4"
+        >
+          Data Attributions
+        </div>
+        <div class="space-y-1 mt-2 text-[10px] text-gray-400">
+          <p>• ADS-B Network & FlightRadar24 APIs</p>
+          <p>• Environment Canada / NOAA / CMA</p>
+          <p>• Apple Weather Config / BreezoMeter AQI</p>
+          <p>• Esri / OpenStreetMap Terrains</p>
+        </div>
+      </div>
+
+      <!-- Weather Filters & Info Bottom Sheet -->
+      <div
+        id="weather-modal"
+        class="glass-panel pointer-events-auto absolute bottom-24 left-1/2 transform -translate-x-1/2 w-11/12 max-w-sm p-4 hidden flex-col z-40 transition-all"
+      >
+        <div class="flex justify-between items-center mb-4">
+          <div
+            class="text-sm font-semibold uppercase tracking-widest text-blue-300"
+          >
+            Weather & Map
+          </div>
+          <button
+            onclick="
+              document.getElementById('weather-modal').classList.add('hidden')
+            "
+            class="text-gray-400 hover:text-white"
+          >
+            <i class="ph ph-x"></i>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 mb-4 text-white">
+          <button
+            onclick="
+              cloudsLayer.setVisible(!cloudsLayer.getVisible());
+              this.classList.toggle('ring-2');
+              this.classList.toggle('bg-white/10');
+            "
+            class="p-3 bg-white/5 border border-white/10 rounded-xl text-left transition ring-blue-500 ring-2 bg-white/10 flex items-center justify-between"
+          >
+            <div class="text-xs font-semibold">Satellite IR</div>
+            <i class="ph ph-cloud text-lg text-white"></i>
+          </button>
+          <button
+            onclick="
+              rainLayer.setVisible(!rainLayer.getVisible());
+              this.classList.toggle('ring-2');
+              this.classList.toggle('bg-white/10');
+            "
+            class="p-3 bg-white/5 border border-white/10 rounded-xl text-left transition ring-blue-500 ring-2 bg-white/10 flex items-center justify-between"
+          >
+            <div class="text-xs font-semibold">Rain Radar</div>
+            <i class="ph ph-cloud-rain text-lg text-blue-400"></i>
+          </button>
+          <button
+            onclick="
+              tempOverlayLayer.setVisible(!tempOverlayLayer.getVisible());
+              this.classList.toggle('ring-2');
+              this.classList.toggle('bg-white/10');
+            "
+            class="p-3 bg-white/5 border border-white/10 rounded-xl text-left transition ring-blue-500 flex items-center justify-between"
+          >
+            <div class="text-xs font-semibold">Temperature</div>
+            <i class="ph ph-thermometer-hot text-lg text-orange-400"></i>
+          </button>
+          <button
+            onclick="
+              windOverlayLayer.setVisible(!windOverlayLayer.getVisible());
+              this.classList.toggle('ring-2');
+              this.classList.toggle('bg-white/10');
+            "
+            class="p-3 bg-white/5 border border-white/10 rounded-xl text-left transition ring-blue-500 flex items-center justify-between"
+          >
+            <div class="text-xs font-semibold">Wind</div>
+            <i class="ph ph-wind text-lg text-cyan-400"></i>
+          </button>
+          <button
+            onclick="
+              metarLayer.setVisible(!metarLayer.getVisible());
+              this.classList.toggle('ring-2');
+              this.classList.toggle('bg-white/10');
+              if(metarLayer.getVisible()) fetchMETARStations();
+            "
+            class="p-3 bg-white/5 border border-white/10 rounded-xl text-left transition ring-blue-500 flex items-center justify-between"
+          >
+            <div class="text-xs font-semibold">METAR</div>
+            <i class="ph ph-airplane text-lg text-purple-400"></i>
+          </button>
+          <button
+            onclick="
+              sigmetLayer.setVisible(!sigmetLayer.getVisible());
+              this.classList.toggle('ring-2');
+              this.classList.toggle('bg-white/10');
+              if(sigmetLayer.getVisible()) fetchSIGMET();
+            "
+            class="p-3 bg-white/5 border border-white/10 rounded-xl text-left transition ring-blue-500 flex items-center justify-between"
+          >
+            <div class="text-xs font-semibold">SIGMET</div>
+            <i class="ph ph-warning-circle text-lg text-red-400"></i>
+          </button>
+          <button
+            onclick="
+              lightningLayer.setVisible(!lightningLayer.getVisible());
+              this.classList.toggle('ring-2');
+              this.classList.toggle('bg-white/10');
+            "
+            class="p-3 bg-white/5 border border-white/10 rounded-xl text-left transition ring-blue-500 flex items-center justify-between"
+          >
+            <div class="text-xs font-semibold">Lightning</div>
+            <i class="ph ph-lightning text-lg text-yellow-400"></i>
+          </button>
+        </div>
+
+        <div
+          id="aqi-widget"
+          class="bg-gradient-to-r from-green-500/10 to-yellow-500/10 border border-green-500/30 rounded-xl p-3 mb-4 flex justify-between items-center"
+        >
+          <div>
+            <div class="text-xs text-gray-300 font-semibold mb-1">
+              Air Quality Index (AQI)
+            </div>
+            <div id="aqi-value" class="text-xs text-green-400">Loading...</div>
+          </div>
+          <div id="aqi-icon" class="text-3xl text-green-400/50">
+            <i class="ph-fill ph-leaf"></i>
+          </div>
+        </div>
+
+        <!-- 10-DAY FORECAST MOCK -->
+        <div class="border-t border-white/10 pt-3">
+          <div
+            class="text-[10px] text-gray-400 uppercase tracking-widest mb-3 flex items-center justify-between"
+          >
+            <span>10-Day Forecast</span>
+            <span class="lowercase text-gray-500"
+              >Provided by Apple Weather Equivalent</span
+            >
+          </div>
+          <div
+            class="flex gap-3 overflow-x-auto pb-2 scrollbar-hide text-center"
+            id="ten-day-forecast-container"
+          >
+            <!-- Populated dynamically via JS -->
+          </div>
+        </div>
+      </div>
+
+      <!-- Flights Filter Bottom Sheet -->
+      <div
+        id="flights-modal"
+        class="glass-panel pointer-events-auto absolute bottom-24 left-1/2 transform -translate-x-1/2 w-11/12 max-w-sm p-4 hidden flex-col z-40 transition-all"
+      >
+        <div class="flex justify-between items-center mb-4">
+          <div
+            class="text-sm font-semibold uppercase tracking-widest text-blue-300"
+          >
+            Flight Filters
+          </div>
+          <button
+            onclick="
+              document.getElementById('flights-modal').classList.add('hidden')
+            "
+            class="text-gray-400 hover:text-white"
+          >
+            <i class="ph ph-x"></i>
+          </button>
+        </div>
+        <div class="space-y-3 text-white">
+          <!-- Flight Size Slider -->
+          <div class="p-3 bg-white/5 border border-white/10 rounded-lg">
+            <div class="flex justify-between items-center mb-2">
+              <span class="text-xs text-gray-400">Flight Icon Size</span>
+              <span id="flight-size-value" class="text-xs text-white">50%</span>
+            </div>
+            <input type="range" id="flight-size-slider" min="30" max="100" value="50" 
+              class="w-full h-1 bg-gray-600 rounded-lg appearance-none cursor-pointer"
+              oninput="updateFlightSize(this.value)">
+          </div>
+
+          <!-- Show Flight Numbers Toggle -->
+          <button
+            onclick="toggleFlightFilter('showNumbers')"
+            class="w-full p-3 bg-white/5 border border-white/10 rounded-lg text-sm text-left flex justify-between items-center hover:bg-white/10 transition"
+          >
+            <div class="flex flex-col">
+              <span class="font-medium">Show Flight Numbers</span
+              ><span class="text-[10px] text-gray-400">Display callsigns on map</span>
+            </div>
+            <i
+              id="toggle-numbers-icon"
+              class="ph ph-toggle-left text-2xl text-gray-400"
+            ></i>
+          </button>
+
+          <!-- Show Airports Toggle -->
+          <button
+            onclick="toggleFlightFilter('showAirports')"
+            class="w-full p-3 bg-white/5 border border-white/10 rounded-lg text-sm text-left flex justify-between items-center hover:bg-white/10 transition"
+          >
+            <div class="flex flex-col">
+              <span class="font-medium">Show Airports</span
+              ><span class="text-[10px] text-gray-400">Display airports on map</span>
+            </div>
+            <i
+              id="toggle-airports-icon"
+              class="ph ph-toggle-left text-2xl text-gray-400"
+            ></i>
+          </button>
+
+          <!-- Straight Lines Toggle -->
+          <button
+            onclick="toggleFlightFilter('straightLines')"
+            class="w-full p-3 bg-white/5 border border-white/10 rounded-lg text-sm text-left flex justify-between items-center hover:bg-white/10 transition"
+          >
+            <div class="flex flex-col">
+              <span class="font-medium">Straight Lines</span
+              ><span class="text-[10px] text-gray-400">Flat Earth projection (azimuthal)</span>
+            </div>
+            <i
+              id="toggle-lines-icon"
+              class="ph ph-toggle-left text-2xl text-gray-400"
+            ></i>
+          </button>
+
+          <div class="border-t border-white/10 my-3"></div>
+
+          <button
+            onclick="toggleFlightFilter('grounded')"
+            class="w-full p-3 bg-white/5 border border-white/10 rounded-lg text-sm text-left flex justify-between items-center hover:bg-white/10 transition"
+          >
+            <div class="flex flex-col">
+              <span class="font-medium">Hide Grounded</span
+              ><span class="text-[10px] text-gray-400"
+                >Hide parked / low velocity planes</span
+              >
+            </div>
+            <i
+              id="toggle-grounded-icon"
+              class="ph ph-toggle-left text-2xl text-gray-400"
+            ></i>
+          </button>
+          <button
+            onclick="toggleFlightFilter('commercial')"
+            class="w-full p-3 bg-white/5 border border-white/10 rounded-lg text-sm text-left flex justify-between items-center hover:bg-white/10 transition"
+          >
+            <div class="flex flex-col">
+              <span class="font-medium">Commercial Only</span
+              ><span class="text-[10px] text-gray-400"
+                >Hide private jets & utility (short callsigns)</span
+              >
+            </div>
+            <i
+              id="toggle-commercial-icon"
+              class="ph ph-toggle-left text-2xl text-gray-400"
+            ></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Day/Night Control Panel -->
+      <div
+        id="daynight-modal"
+        class="glass-panel pointer-events-auto absolute bottom-24 left-1/2 transform -translate-x-1/2 w-11/12 max-w-sm p-4 hidden flex-col z-40 transition-all"
+      >
+        <div class="flex justify-between items-center mb-4">
+          <div class="text-sm font-semibold uppercase tracking-widest text-indigo-300">
+            Sky & Astronomy
+          </div>
+          <button
+            onclick="document.getElementById('daynight-modal').classList.add('hidden')"
+            class="text-gray-400 hover:text-white"
+          >
+            <i class="ph ph-x"></i>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 mb-4 text-white">
+          <button id="btn-toggle-nightfilter" onclick="toggleAstroLayer('nightfilter')"
+            class="p-3 bg-white/5 border border-white/10 rounded-xl text-left transition ring-blue-500 ring-2 bg-white/10 flex items-center justify-between">
+            <div class="text-xs font-semibold">Night Filter</div>
+            <i class="ph ph-moon text-lg text-indigo-400"></i>
+          </button>
+          <button id="btn-toggle-stars" onclick="toggleAstroLayer('stars')"
+            class="p-3 bg-white/5 border border-white/10 rounded-xl text-left transition ring-blue-500 ring-2 bg-white/10 flex items-center justify-between">
+            <div class="text-xs font-semibold">Stars</div>
+            <i class="ph ph-star text-lg text-yellow-300"></i>
+          </button>
+          <button id="btn-toggle-sun" onclick="toggleAstroLayer('sun')"
+            class="p-3 bg-white/5 border border-white/10 rounded-xl text-left transition ring-blue-500 ring-2 bg-white/10 flex items-center justify-between">
+            <div class="text-xs font-semibold">Sun</div>
+            <i class="ph ph-sun text-lg text-yellow-400"></i>
+          </button>
+          <button id="btn-toggle-moon" onclick="toggleAstroLayer('moon')"
+            class="p-3 bg-white/5 border border-white/10 rounded-xl text-left transition ring-blue-500 ring-2 bg-white/10 flex items-center justify-between">
+            <div class="text-xs font-semibold">Moon</div>
+            <i class="ph ph-moon-stars text-lg text-blue-200"></i>
+          </button>
+          <button id="btn-toggle-latcircles" onclick="toggleAstroLayer('latcircles')"
+            class="p-3 bg-white/5 border border-white/10 rounded-xl text-left transition ring-blue-500 flex items-center justify-between col-span-2">
+            <div class="text-xs font-semibold">Equator / Tropics</div>
+            <i class="ph ph-globe-hemisphere-east text-lg text-green-400"></i>
+          </button>
+        </div>
+
+        <!-- Sun/Moon Info Widget -->
+        <div class="bg-white/5 border border-white/10 rounded-xl p-3 mb-2">
+          <div class="flex justify-between items-center text-xs text-gray-300">
+            <div class="flex items-center gap-2">
+              <i class="ph-fill ph-sun text-yellow-400"></i>
+              <span>Sun Lat: <span id="sun-lat-info" class="text-white font-mono">--</span></span>
+            </div>
+            <div class="flex items-center gap-2">
+              <i class="ph-fill ph-moon text-blue-200"></i>
+              <span>Moon Lat: <span id="moon-lat-info" class="text-white font-mono">--</span></span>
+            </div>
+          </div>
+          <div class="text-[10px] text-gray-500 mt-2 text-center" id="season-info">--</div>
+        </div>
+      </div>
+
+      <!-- Qibla Compass HUD -->
+      <div
+        id="qibla-hud"
+        class="pointer-events-none absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 hidden flex-col items-center justify-center z-30 transition-all delay-100"
+      >
+        <div
+          id="qibla-hud-dial"
+          class="relative w-64 h-64 border-2 border-green-500/30 rounded-full flex items-center justify-center bg-black/10 backdrop-blur-sm transition-transform duration-100"
+        >
+          <!-- Compass Tick Marks -->
+          <div
+            class="absolute top-2 text-yellow-400 text-sm font-bold font-mono"
+          >
+            N
+          </div>
+          <div class="absolute bottom-2 text-green-400/50 text-xs font-mono">
+            S
+          </div>
+          <div class="absolute right-2 text-green-400/50 text-xs font-mono">
+            E
+          </div>
+          <div class="absolute left-2 text-green-400/50 text-xs font-mono">
+            W
+          </div>
+
+          <!-- Qibla Pointer (Fixed relative to the user/map) -->
+          <div class="absolute w-full h-full flex justify-center items-start">
+            <div class="flex flex-col items-center -mt-6 opacity-0">
+              <!-- Hidden for now as the map line itself handles Qibla -->
+              <i
+                class="ph-fill ph-kaaba text-4xl text-green-400 drop-shadow-[0_0_8px_rgba(16,185,129,0.8)]"
+              ></i>
+            </div>
+          </div>
+
+          <!-- Central Dot -->
+          <div class="w-2 h-2 bg-white rounded-full"></div>
+        </div>
+
+        <!-- Prayer Times Panel -->
+        <div class="glass-panel pointer-events-auto mt-4 p-4 w-72">
+          <div class="text-center mb-3">
+            <div class="text-[10px] text-gray-400 uppercase tracking-wider">Hijri Date</div>
+            <div id="hijri-date" class="text-sm font-bold text-white">--</div>
+          </div>
+          
+          <div class="border-t border-white/10 pt-3">
+            <div class="text-[10px] text-green-400 uppercase tracking-wider mb-2 text-center">Prayer Times</div>
+            <div class="grid grid-cols-2 gap-2 text-xs">
+              <div class="flex justify-between bg-white/5 p-2 rounded">
+                <span class="text-gray-400">Fajr</span>
+                <span id="prayer-time-fajr" class="text-white font-mono">--:--</span>
+              </div>
+              <div class="flex justify-between bg-white/5 p-2 rounded">
+                <span class="text-gray-400">Sunrise</span>
+                <span id="prayer-time-sunrise" class="text-white font-mono">--:--</span>
+              </div>
+              <div class="flex justify-between bg-white/5 p-2 rounded">
+                <span class="text-gray-400">Dhuhr</span>
+                <span id="prayer-time-dhuhr" class="text-white font-mono">--:--</span>
+              </div>
+              <div class="flex justify-between bg-white/5 p-2 rounded">
+                <span class="text-gray-400">Asr</span>
+                <span id="prayer-time-asr" class="text-white font-mono">--:--</span>
+              </div>
+              <div class="flex justify-between bg-white/5 p-2 rounded">
+                <span class="text-gray-400">Maghrib</span>
+                <span id="prayer-time-maghrib" class="text-white font-mono">--:--</span>
+              </div>
+              <div class="flex justify-between bg-white/5 p-2 rounded">
+                <span class="text-gray-400">Isha</span>
+                <span id="prayer-time-isha" class="text-white font-mono">--:--</span>
+              </div>
+            </div>
+          </div>
+          
+          <div class="border-t border-white/10 pt-3 mt-3">
+            <div class="text-[10px] text-gray-400 mb-2">Next Prayer: <span id="next-prayer-name" class="text-green-400 font-bold">--</span> at <span id="next-prayer-time" class="text-white font-mono">--:--</span></div>
+          </div>
+        </div>
+
+        <button
+          id="qibla-auth-btn"
+          class="pointer-events-auto mt-4 px-4 py-2 bg-green-600 hover:bg-green-500 rounded-full font-semibold text-white shadow-lg text-sm transition"
+        >
+          <i class="ph ph-compass mr-1"></i> Locate Me & Calibrate
+        </button>
+
+        <button
+          id="azan-enable-btn"
+          onclick="toggleAzan()"
+          class="pointer-events-auto mt-3 px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/10 rounded-full text-white shadow-lg text-xs transition flex gap-2 items-center"
+        >
+          <i class="ph ph-bell"></i>
+          <span id="azan-label">Enable Azan Alerts</span>
+        </button>
+        
+        <!-- Azan Sound Selector -->
+        <div id="azan-selector" class="hidden mt-2 pointer-events-auto">
+          <select id="azan-sound" onchange="selectAzanSound(this.value)" class="bg-white/10 text-white text-xs p-2 rounded border border-white/20">
+            <option value="makkah">Makkah (Masjid Al-Haram)</option>
+            <option value="madinah">Madinah (Masjid An-Nabawi)</option>
+            <option value="egypt">Egypt</option>
+            <option value="turkey">Turkey</option>
+            <option value="india">India</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Spacer for auto-layout pushing bottom bar down -->
+      <div class="flex-grow pointer-events-none"></div>
+
+      <!-- Bottom Navigation Bar -->
+      <div
+        class="glass-panel pointer-events-auto w-full max-w-md mx-auto flex justify-between items-center p-2 px-4 rounded-full mb-2"
+      >
+        <button
+          onclick="toggleTab('flights')"
+          id="tab-flights"
+          class="flex flex-col items-center justify-center p-2 w-16 text-blue-400 transition transform hover:scale-110"
+        >
+          <i class="ph ph-airplane-tilt text-2xl mb-1"></i>
+          <span class="text-[10px] mt-0.5">الرحلات</span>
+        </button>
+        <button
+          onclick="toggleTab('weather')"
+          id="tab-weather"
+          class="flex flex-col items-center justify-center p-2 w-16 text-gray-400 transition transform hover:scale-110"
+        >
+          <i class="ph ph-cloud-rain text-2xl mb-1"></i>
+          <span class="text-[10px] mt-0.5">الأجواء</span>
+        </button>
+        <button
+          onclick="toggleTab('daynight')"
+          id="tab-daynight"
+          class="flex flex-col items-center justify-center p-2 w-16 text-gray-400 transition transform hover:scale-110"
+        >
+          <i class="ph ph-moon-stars text-2xl mb-1"></i>
+          <span class="text-[10px] mt-0.5">الليل-نهار</span>
+        </button>
+        <button
+          onclick="toggleTab('qibla')"
+          id="tab-qibla"
+          class="flex flex-col items-center justify-center p-2 w-16 text-gray-400 transition transform hover:scale-110"
+        >
+          <i class="ph ph-kaaba text-2xl mb-1"></i>
+          <span class="text-[10px] mt-0.5">القبلة</span>
+        </button>
+        <button
+          onclick="toggleTab('settings')"
+          id="tab-settings"
+          class="flex flex-col items-center justify-center p-2 w-16 text-gray-400 transition transform hover:scale-110"
+        >
+          <i class="ph ph-gear text-2xl mb-1"></i>
+          <span class="text-[10px] mt-0.5">الإعدادات</span>
+        </button>
+      </div>
+    </div>
+
+    <script>
+      // 1. Projection Setup
+      proj4.defs(
+        "EPSG:CUSTOM_AEQD",
+        "+proj=aeqd +lat_0=90 +lon_0=0 +x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs",
+      );
+
+      const halfEarthCircumference = 20015089.27;
+      const extent = [
+        -halfEarthCircumference,
+        -halfEarthCircumference,
+        halfEarthCircumference,
+        halfEarthCircumference,
+      ];
+
+      const customProj = new ol.proj.Projection({
+        code: "EPSG:CUSTOM_AEQD",
+        extent: extent,
+        units: "m",
+        global: false,
+      });
+      ol.proj.addProjection(customProj);
+
+      ol.proj.addCoordinateTransforms(
+        "EPSG:4326",
+        customProj,
+        function (coord) {
+          return proj4("EPSG:4326", "EPSG:CUSTOM_AEQD", coord);
+        },
+        function (coord) {
+          return proj4("EPSG:CUSTOM_AEQD", "EPSG:4326", coord);
+        },
+      );
+      ol.proj.addCoordinateTransforms(
+        "EPSG:3857",
+        customProj,
+        function (coord) {
+          return proj4("EPSG:3857", "EPSG:CUSTOM_AEQD", coord);
+        },
+        function (coord) {
+          return proj4("EPSG:CUSTOM_AEQD", "EPSG:3857", coord);
+        },
+      );
+
+      const view = new ol.View({
+        projection: customProj,
+        center: [0, 0],
+        zoom: 1.5,
+        maxZoom: 18,
+        minZoom: 0.5,
+        extent: extent,
+      });
+
+      // 2. Map Layers
+      const baseSources = {
+        dark: new ol.source.OSM({
+          url: "https://{a-c}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+        }),
+        satellite: new ol.source.XYZ({
+          url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+          maxZoom: 19,
+          crossOrigin: "anonymous",
+        }),
+        terrain: new ol.source.OSM(),
+      };
+
+      const baseLayer = new ol.layer.Tile({
+        source: baseSources.dark,
+        zIndex: 0,
+      });
+
+      function setBaseMap(type) {
+        baseLayer.setSource(baseSources[type]);
+        document.getElementById("map-styles-panel").classList.add("hidden");
+      }
+
+      const dayNightSource = new (ol.source.DayNight || ol.source.Vector)();
+      const dayNightLayer = new ol.layer.Vector({
+        source: dayNightSource,
+        visible: true,
+        zIndex: 5,
+        className: "day-night-layer",
+        style: new ol.style.Style({
+          fill: new ol.style.Fill({
+            color: "rgba(2, 2, 12, 0.97)",
+          }),
+        }),
+      });
+
+      // Clouds Layer (RainViewer Satellite IR - global coverage)
+      let cloudsTileUrl = '';
+      const cloudsLayer = new ol.layer.Tile({
+        source: new ol.source.XYZ({
+          projection: "EPSG:3857",
+          url: "https://tilecache.rainviewer.com/v2/satellite/nowcast/256/{z}/{x}/{y}/0/0_0.png",
+          attributions: "RainViewer.com",
+          crossOrigin: "anonymous",
+          maxZoom: 18,
+        }),
+        visible: true,
+        zIndex: 6,
+        opacity: 0.55,
+        className: "clouds-layer",
+      });
+
+      // Weather Layer (RainViewer Rain Radar)
+      const rainLayer = new ol.layer.Tile({
+        source: new ol.source.XYZ({
+          projection: "EPSG:3857",
+          url: "https://tilecache.rainviewer.com/v2/radar/nowcast/256/{z}/{x}/{y}/2/1_1.png",
+          attributions: "RainViewer.com",
+          crossOrigin: "anonymous",
+          maxZoom: 18,
+        }),
+        visible: true,
+        zIndex: 7,
+        opacity: 0.7,
+      });
+
+      // Temperature Overlay Layer (OpenWeatherMap)
+      const tempOverlayLayer = new ol.layer.Tile({
+        source: new ol.source.XYZ({
+          projection: "EPSG:3857",
+          url: "https://tile.openweathermap.org/map/temp_new/{z}/{x}/{y}.png?appid=9de243494c0b295cca9337e1e96b00e2",
+          crossOrigin: "anonymous",
+          maxZoom: 18,
+        }),
+        visible: false,
+        zIndex: 6,
+        opacity: 0.6,
+      });
+
+      // Wind Overlay Layer (OpenWeatherMap)
+      const windOverlayLayer = new ol.layer.Tile({
+        source: new ol.source.XYZ({
+          projection: "EPSG:3857",
+          url: "https://tile.openweathermap.org/map/wind_new/{z}/{x}/{y}.png?appid=9de243494c0b295cca9337e1e96b00e2",
+          crossOrigin: "anonymous",
+          maxZoom: 18,
+        }),
+        visible: false,
+        zIndex: 6,
+        opacity: 0.6,
+      });
+
+      // NASA VIIRS Black Marble - City Lights at Night
+      const cityLightsLayer = new ol.layer.Tile({
+        source: new ol.source.XYZ({
+          projection: "EPSG:3857",
+          url: "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default//GoogleMapsCompatible_Level8/{z}/{y}/{x}.png",
+          crossOrigin: "anonymous",
+          maxZoom: 8,
+        }),
+        visible: false,
+        zIndex: 5,
+        opacity: 0.8,
+        className: 'city-lights-layer',
+      });
+
+      // City Lights Layer (NASA VIIRS)
+      const cityLightsLayer = new ol.layer.Tile({
+        source: new ol.source.XYZ({
+          projection: "EPSG:3857",
+          url: "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_Black_Marble/default//GoogleMapsCompatible_Level8/{z}/{y}/{x}.png",
+          crossOrigin: "anonymous",
+          maxZoom: 8,
+        }),
+        visible: false,
+        zIndex: 5,
+        opacity: 0.8,
+        className: 'city-lights-layer',
+      });
+
+      // METAR Stations Layer
+      const metarSource = new ol.source.Vector();
+      const metarLayer = new ol.layer.Vector({
+        source: metarSource,
+        visible: false,
+        zIndex: 8,
+      });
+
+      // SIGMET/AIRMET Layer
+      const sigmetSource = new ol.source.Vector();
+      const sigmetLayer = new ol.layer.Vector({
+        source: sigmetSource,
+        visible: false,
+        zIndex: 9,
+        style: new ol.style.Style({
+          stroke: new ol.style.Stroke({
+            color: '#ff0000',
+            width: 2,
+            lineDash: [10, 10],
+          }),
+          fill: new ol.style.Fill({
+            color: 'rgba(255, 0, 0, 0.2)',
+          }),
+        }),
+      });
+
+      // Lightning Layer
+      const lightningSource = new ol.source.Vector();
+      const lightningLayer = new ol.layer.Vector({
+        source: lightningSource,
+        visible: false,
+        zIndex: 10,
+      });
+
+      // Airports Layer
+      const airportsSource = new ol.source.Vector();
+      const airportsLayer = new ol.layer.Vector({
+        source: airportsSource,
+        visible: false,
+        zIndex: 7,
+        style: new ol.style.Style({
+          image: new ol.style.Circle({
+            radius: 5,
+            fill: new ol.style.Fill({ color: '#3b82f6' }),
+            stroke: new ol.style.Stroke({ color: '#ffffff', width: 2 }),
+          }),
+        }),
+      });
+
+      const qiblaSource = new ol.source.Vector();
+      const qiblaLayer = new ol.layer.Vector({
+        source: qiblaSource,
+        style: new ol.style.Style({
+          stroke: new ol.style.Stroke({
+            color: "#10b981",
+            width: 3,
+            lineDash: [5, 5],
+          }),
+        }),
+        visible: false,
+        zIndex: 7,
+      });
+
+      const riyadhLoc = ol.proj.transform(
+        [46.6753, 24.7136],
+        "EPSG:4326",
+        "EPSG:CUSTOM_AEQD",
+      );
+      const meccaLoc = ol.proj.transform(
+        [39.8262, 21.4225],
+        "EPSG:4326",
+        "EPSG:CUSTOM_AEQD",
+      );
+      const qiblaFeature = new ol.Feature(
+        new ol.geom.LineString([riyadhLoc, meccaLoc]),
+      );
+      qiblaSource.addFeature(qiblaFeature);
+
+      // User Location Marker (Blue Dot)
+      const userMarkerFeature = new ol.Feature(new ol.geom.Point(riyadhLoc));
+      userMarkerFeature.setStyle(
+        new ol.style.Style({
+          image: new ol.style.Circle({
+            radius: 6,
+            fill: new ol.style.Fill({ color: "#3b82f6" }),
+            stroke: new ol.style.Stroke({ color: "#ffffff", width: 2 }),
+          }),
+        }),
+      );
+      qiblaSource.addFeature(userMarkerFeature);
+
+      const flightSource = new ol.source.Vector();
+      const flightLayer = new ol.layer.Vector({
+        source: flightSource,
+        zIndex: 11,
+      });
+
+      const iconCache = {};
+      function getPlaneIcon(rotationDegrees, scale, callsign) {
+        const rotStr = rotationDegrees + "_" + scale + "_" + (callsign || '');
+        if (iconCache[rotStr]) return iconCache[rotStr];
+
+        const actualScale = scale * flightIconSize;
+        const styles = [];
+
+        // Plane icon
+        styles.push(new ol.style.Style({
+          image: new ol.style.Icon({
+            src: 'data:image/svg+xml;utf8,<svg height="28" viewBox="0 0 24 24" width="28" xmlns="http://www.w3.org/2000/svg"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z" fill="%23ffffff" stroke="%23000000" stroke-width="1.5"/></svg>',
+            scale: actualScale,
+            rotation: (rotationDegrees * Math.PI) / 180,
+            color: "#ffffff",
+            anchor: [0.5, 0.5],
+          }),
+        }));
+
+        // Flight number label
+        if (filterShowNumbers && callsign) {
+          styles.push(new ol.style.Style({
+            text: new ol.style.Text({
+              text: callsign,
+              font: 'bold 10px Arial',
+              fill: new ol.style.Fill({ color: '#ffffff' }),
+              stroke: new ol.style.Stroke({ color: '#000000', width: 3 }),
+              offsetY: -15 * actualScale,
+              textAlign: 'center',
+            }),
+          }));
+        }
+
+        iconCache[rotStr] = styles;
+        return styles;
+      }
+
+      flightLayer.setStyle(function (feature, resolution) {
+        if (selectedFlight && feature !== selectedFlight)
+          return new ol.style.Style(null); // Hide others when selected
+
+        const data = feature.get("flightData");
+        if (data && data.hiddenBySearch) return new ol.style.Style(null);
+
+        const zoom = map.getView().getZoom();
+        let scale = 0.2 + zoom * 0.05;
+        if (scale < 0.2) scale = 0.2;
+        if (scale > 0.8) scale = 0.8;
+        scale = Math.round(scale * 10) / 10;
+        const rot = Math.round(data ? data.track || 0 : 0);
+
+        return getPlaneIcon(rot, scale, data ? data.callsign : null);
+      });
+
+      const map = new ol.Map({
+        target: "map",
+        layers: [
+          baseLayer,
+          dayNightLayer,
+          cityLightsLayer,
+          cloudsLayer,
+          rainLayer,
+          tempOverlayLayer,
+          windOverlayLayer,
+          metarLayer,
+          sigmetLayer,
+          lightningLayer,
+          airportsLayer,
+          qiblaLayer,
+          flightLayer,
+        ],
+        view: view,
+      });
+
+      let selectedFlight = null;
+
+      map.on("click", function (e) {
+        let found = false;
+        map.forEachFeatureAtPixel(e.pixel, function (feature, layer) {
+          if (layer === flightLayer && !found) {
+            found = true;
+            selectFlight(feature);
+          }
+        });
+        if (!found) closePopup();
+      });
+
+      const flightTrackSource = new ol.source.Vector();
+      const flightTrackLayer = new ol.layer.Vector({
+        source: flightTrackSource,
+        style: new ol.style.Style({
+          stroke: new ol.style.Stroke({
+            color: "#ffcc00",
+            width: 2,
+            lineDash: [4, 4],
+          }),
+        }),
+        zIndex: 10,
+      });
+      map.addLayer(flightTrackLayer);
+
+      function drawAuthenticFlightTrack(f, origCoord, destCoord) {
+        flightTrackSource.clear();
+        if (!f.lat || !f.lon || !origCoord || !destCoord) return;
+
+        const startAEQD = ol.proj.transform(
+          origCoord,
+          "EPSG:4326",
+          "EPSG:CUSTOM_AEQD",
+        );
+        const ptAEQD = ol.proj.transform(
+          [f.lon, f.lat],
+          "EPSG:4326",
+          "EPSG:CUSTOM_AEQD",
+        );
+        const endAEQD = ol.proj.transform(
+          destCoord,
+          "EPSG:4326",
+          "EPSG:CUSTOM_AEQD",
+        );
+
+        // Generate Curve
+        const coords = [];
+        function makeCurve(start, end, bendOffset) {
+          let dx = end[0] - start[0],
+            dy = end[1] - start[1];
+          let cpx = (start[0] + end[0]) / 2 - dy * bendOffset;
+          let cpy = (start[1] + end[1]) / 2 + dx * bendOffset;
+          let c_arr = [];
+          for (let i = 0; i <= 30; i++) {
+            let t = i / 30;
+            c_arr.push([
+              (1 - t) * (1 - t) * start[0] +
+                2 * (1 - t) * t * cpx +
+                t * t * end[0],
+              (1 - t) * (1 - t) * start[1] +
+                2 * (1 - t) * t * cpy +
+                t * t * end[1],
+            ]);
+          }
+          return c_arr;
+        }
+
+        coords.push(...makeCurve(startAEQD, ptAEQD, 0.15));
+        coords.push(...makeCurve(ptAEQD, endAEQD, 0.15).slice(1));
+
+        const lineFeature = new ol.Feature(new ol.geom.LineString(coords));
+        lineFeature.setStyle(
+          new ol.style.Style({
+            stroke: new ol.style.Stroke({
+              color: "#f472b6",
+              width: 3,
+              lineDash: [5, 5],
+            }),
+          }),
+        );
+
+        const startNode = new ol.Feature(new ol.geom.Point(startAEQD));
+        startNode.setStyle(
+          new ol.style.Style({
+            image: new ol.style.Circle({
+              radius: 5,
+              fill: new ol.style.Fill({ color: "#ef4444" }),
+              stroke: new ol.style.Stroke({ color: "#fff", width: 2 }),
+            }),
+          }),
+        );
+
+        const endNode = new ol.Feature(new ol.geom.Point(endAEQD));
+        endNode.setStyle(
+          new ol.style.Style({
+            image: new ol.style.Circle({
+              radius: 5,
+              fill: new ol.style.Fill({ color: "#22c55e" }),
+              stroke: new ol.style.Stroke({ color: "#fff", width: 2 }),
+            }),
+          }),
+        );
+
+        flightTrackSource.addFeatures([lineFeature, startNode, endNode]);
+      }
+
+      async function fetchAirportLookup(iata) {
+        const ip = location.hostname === '' ? 'localhost' : location.hostname;
+        try {
+          const res = await fetch(`http://${ip}:3001/api/airport/${iata}`);
+          const json = await res.json();
+          if (json.success) return json.data;
+        } catch (e) {
+          console.warn('Airport lookup failed for', iata);
+        }
+        return null;
+      }
+
+      async function selectFlight(feature) {
+        selectedFlight = feature;
+        flightLayer.changed(); // Isolate visually
+
+        const data = feature.get("flightData");
+        if (!data) return;
+
+        document.getElementById("flight-popup").classList.remove("hidden");
+        document.getElementById("flight-popup").classList.add("flex");
+
+        document.getElementById("fp-callsign").innerText =
+          data.callsign || data.id || "Unknown";
+        document.getElementById("fp-country").innerText =
+          `${data.airline || "Aviation"} ${data.model ? "(" + data.model + ")" : ""}`.trim();
+        let altConvert = isSpeedKm
+          ? Math.round(data.alt || 0)
+          : Math.round((data.alt || 0) * 3.28084);
+        let altUnit = isSpeedKm ? "m" : "ft";
+        document.getElementById("fp-alt").innerHTML =
+          `${altConvert} <span class="text-xs text-gray-400">${altUnit}</span>`;
+
+        let spdConvert = isSpeedKm
+          ? Math.round((data.speed || 0) * 3.6)
+          : Math.round((data.speed || 0) * 2.23694);
+        let spdUnit = isSpeedKm ? "km/h" : "mph";
+        document.getElementById("fp-speed").innerHTML =
+          `${spdConvert} <span class="text-xs text-gray-400">${spdUnit}</span>`;
+
+        flightTrackSource.clear();
+
+        let orig = data.origin || "N/A";
+        let dest = data.dest || "N/A";
+
+        document.getElementById("fp-origin").innerText = "Loading...";
+        document.getElementById("fp-dest").innerText = "Loading...";
+
+        if (orig === "N/A" || dest === "N/A") {
+          document.getElementById("fp-origin").innerText = "--";
+          document.getElementById("fp-dest").innerText = "--";
+          return;
+        }
+
+        const oData = await fetchAirportLookup(orig);
+        const dData = await fetchAirportLookup(dest);
+
+        document.getElementById("fp-origin").innerText = oData
+          ? oData.city || orig
+          : orig;
+        document.getElementById("fp-dest").innerText = dData
+          ? dData.city || dest
+          : dest;
+
+        if (oData && dData) {
+          drawAuthenticFlightTrack(
+            data,
+            [oData.lon, oData.lat],
+            [dData.lon, dData.lat],
+          );
+          const ext = flightTrackSource.getExtent();
+          if (!ol.extent.isEmpty(ext)) {
+            view.fit(ext, {
+              padding: [100, 100, 300, 100],
+              duration: 1500,
+              maxZoom: 5,
+            });
+          }
+        }
+      }
+
+      function closePopup() {
+        selectedFlight = null;
+        flightLayer.changed();
+        flightTrackSource.clear();
+        document.getElementById("flight-popup").classList.add("hidden");
+        document.getElementById("flight-popup").classList.remove("flex");
+      }
+
+      let searchTimeout;
+      let filterHideGrounded = false;
+      let filterCommercial = false;
+      let filterShowNumbers = false;
+      let filterShowAirports = false;
+      let filterStraightLines = true;
+      let flightIconSize = 0.5; // Default 50%
+
+      function updateFlightSize(value) {
+        flightIconSize = value / 100;
+        document.getElementById('flight-size-value').innerText = value + '%';
+        flightLayer.changed(); // Refresh layer
+        AppState.save(); // Save size preference
+      }
+
+      function toggleFlightFilter(type) {
+        if (type === "grounded") {
+          filterHideGrounded = !filterHideGrounded;
+          const icon = document.getElementById("toggle-grounded-icon");
+          if (filterHideGrounded) {
+            icon.classList.replace("ph-toggle-left", "ph-toggle-right");
+            icon.classList.replace("text-gray-400", "text-blue-400");
+          } else {
+            icon.classList.replace("ph-toggle-right", "ph-toggle-left");
+            icon.classList.replace("text-blue-400", "text-gray-400");
+          }
+        } else if (type === "commercial") {
+          filterCommercial = !filterCommercial;
+          const icon = document.getElementById("toggle-commercial-icon");
+          if (filterCommercial) {
+            icon.classList.replace("ph-toggle-left", "ph-toggle-right");
+            icon.classList.replace("text-gray-400", "text-blue-400");
+          } else {
+            icon.classList.replace("ph-toggle-right", "ph-toggle-left");
+            icon.classList.replace("text-blue-400", "text-gray-400");
+          }
+        } else if (type === "showNumbers") {
+          filterShowNumbers = !filterShowNumbers;
+          const icon = document.getElementById("toggle-numbers-icon");
+          if (filterShowNumbers) {
+            icon.classList.replace("ph-toggle-left", "ph-toggle-right");
+            icon.classList.replace("text-gray-400", "text-blue-400");
+          } else {
+            icon.classList.replace("ph-toggle-right", "ph-toggle-left");
+            icon.classList.replace("text-blue-400", "text-gray-400");
+          }
+          flightLayer.changed();
+        } else if (type === "showAirports") {
+          filterShowAirports = !filterShowAirports;
+          const icon = document.getElementById("toggle-airports-icon");
+          if (filterShowAirports) {
+            icon.classList.replace("ph-toggle-left", "ph-toggle-right");
+            icon.classList.replace("text-gray-400", "text-blue-400");
+            airportsLayer.setVisible(true);
+            loadAirports();
+          } else {
+            icon.classList.replace("ph-toggle-right", "ph-toggle-left");
+            icon.classList.replace("text-blue-400", "text-gray-400");
+            airportsLayer.setVisible(false);
+          }
+        } else if (type === "straightLines") {
+          filterStraightLines = !filterStraightLines;
+          const icon = document.getElementById("toggle-lines-icon");
+          if (filterStraightLines) {
+            icon.classList.replace("ph-toggle-left", "ph-toggle-right");
+            icon.classList.replace("text-gray-400", "text-blue-400");
+          } else {
+            icon.classList.replace("ph-toggle-right", "ph-toggle-left");
+            icon.classList.replace("text-blue-400", "text-gray-400");
+          }
+          // Redraw flight tracks
+          if (selectedFlight) {
+            updateFlightTrack(selectedFlight);
+          }
+        }
+        filterFlights();
+      }
+
+      async function loadAirports() {
+        // Load major airports
+        const majorAirports = [
+          { code: 'JED', name: 'Jeddah', lat: 21.6796, lon: 39.1565 },
+          { code: 'RUH', name: 'Riyadh', lat: 24.9576, lon: 46.6987 },
+          { code: 'DXB', name: 'Dubai', lat: 25.2532, lon: 55.3657 },
+          { code: 'AUH', name: 'Abu Dhabi', lat: 24.4331, lon: 54.6511 },
+          { code: 'DOH', name: 'Doha', lat: 25.2609, lon: 51.6138 },
+          { code: 'CAI', name: 'Cairo', lat: 30.1219, lon: 31.4056 },
+          { code: 'IST', name: 'Istanbul', lat: 41.2753, lon: 28.7519 },
+          { code: 'LHR', name: 'London', lat: 51.4700, lon: -0.4543 },
+          { code: 'CDG', name: 'Paris', lat: 49.0097, lon: 2.5479 },
+          { code: 'JFK', name: 'New York', lat: 40.6413, lon: -73.7781 },
+          { code: 'LAX', name: 'Los Angeles', lat: 33.9416, lon: -118.4085 },
+          { code: 'NRT', name: 'Tokyo', lat: 35.7647, lon: 140.3864 },
+          { code: 'SIN', name: 'Singapore', lat: 1.3644, lon: 103.9915 },
+          { code: 'SYD', name: 'Sydney', lat: -33.9399, lon: 151.1753 },
+        ];
+
+        airportsSource.clear();
+        majorAirports.forEach(apt => {
+          const feature = new ol.Feature({
+            geometry: new ol.geom.Point(ol.proj.transform([apt.lon, apt.lat], 'EPSG:4326', 'EPSG:CUSTOM_AEQD')),
+            airportData: apt,
+          });
+          airportsSource.addFeature(feature);
+        });
+      }
+
+      // ============================================
+      // I18N SYSTEM
+      // ============================================
+
+      const i18n = {
+        en: {
+          flights: 'Flights',
+          weather: 'Weather',
+          daynight: 'Day/Night',
+          qibla: 'Qibla',
+          settings: 'Settings',
+          searchFlights: 'Search Airline or Callsign...',
+          hideGrounded: 'Hide Grounded',
+          commercialOnly: 'Commercial Only',
+          showFlightNumbers: 'Show Flight Numbers',
+          showAirports: 'Show Airports',
+          straightLines: 'Straight Lines',
+          flightIconSize: 'Flight Icon Size',
+          satelliteIR: 'Satellite IR',
+          rainRadar: 'Rain Radar',
+          temperature: 'Temperature',
+          wind: 'Wind',
+          metar: 'METAR',
+          sigmet: 'SIGMET',
+          lightning: 'Lightning',
+          cityLights: 'City Lights',
+          visibleFeatures: 'Visible Features',
+          prayerTimes: 'Prayer Times',
+          hijriDate: 'Hijri Date',
+          nextPrayer: 'Next Prayer',
+          enableAzan: 'Enable Azan Alerts',
+          locateMe: 'Locate Me & Calibrate',
+          dataAttributions: 'Data Attributions',
+          aqi: 'Air Quality Index',
+          flightFilters: 'Flight Filters',
+          weatherMap: 'Weather & Map',
+        },
+        ar: {
+          flights: 'الرحلات',
+          weather: 'الطقس',
+          daynight: 'الليل/النهار',
+          qibla: 'القبلة',
+          settings: 'الإعدادات',
+          searchFlights: 'ابحث عن شركة طيران أو رقم رحلة...',
+          hideGrounded: 'إخفاء المتوقفة',
+          commercialOnly: 'التجارية فقط',
+          showFlightNumbers: 'عرض أرقام الرحلات',
+          showAirports: 'عرض المطارات',
+          straightLines: 'خطوط مستقيمة',
+          flightIconSize: 'حجم أيقونة الطائرة',
+          satelliteIR: 'الأقمار الاصطناعية',
+          rainRadar: 'رادار المطر',
+          temperature: 'درجة الحرارة',
+          wind: 'الرياح',
+          metar: 'METAR',
+          sigmet: 'SIGMET',
+          lightning: 'البرق',
+          cityLights: 'أضواء المدن',
+          visibleFeatures: 'الميزات المرئية',
+          prayerTimes: 'أوقات الصلاة',
+          hijriDate: 'التاريخ الهجري',
+          nextPrayer: 'الصلاة القادمة',
+          enableAzan: 'تفعيل تنبيهات الأذان',
+          locateMe: 'تحديد موقعي',
+          dataAttributions: 'مصادر البيانات',
+          aqi: 'جودة الهواء',
+          flightFilters: 'تصفية الرحلات',
+          weatherMap: 'الطقس والخريطة',
+        }
+      };
+
+      let currentLang = 'en';
+
+      function toggleLanguage() {
+        currentLang = currentLang === 'en' ? 'ar' : 'en';
+        document.documentElement.lang = currentLang;
+        document.documentElement.dir = currentLang === 'ar' ? 'rtl' : 'ltr';
+        updateUITranslations();
+        AppState.save(); // Save language preference
+      }
+
+      function updateUITranslations() {
+        const t = i18n[currentLang];
+        
+        // Update tab labels
+        const flightsTab = document.getElementById('tab-flights');
+        if (flightsTab) flightsTab.querySelector('span').innerText = t.flights;
+        
+        const weatherTab = document.getElementById('tab-weather');
+        if (weatherTab) weatherTab.querySelector('span').innerText = t.weather;
+        
+        const daynightTab = document.getElementById('tab-daynight');
+        if (daynightTab) daynightTab.querySelector('span').innerText = t.daynight;
+        
+        const qiblaTab = document.getElementById('tab-qibla');
+        if (qiblaTab) qiblaTab.querySelector('span').innerText = t.qibla;
+        
+        // Update search placeholder
+        const searchInput = document.getElementById('flightSearch');
+        if (searchInput) searchInput.placeholder = t.searchFlights;
+        
+        console.log('Language switched to:', currentLang);
+      }
+
+      function filterFlights() {
+        clearTimeout(searchTimeout);
+        searchTimeout = setTimeout(() => {
+          const query = document
+            .getElementById("flightSearch")
+            .value.toLowerCase()
+            .trim();
+          let matchCount = 0;
+
+          flightSource.getFeatures().forEach((feature) => {
+            const data = feature.get("flightData");
+            if (!data) return;
+
+            let hidden = false;
+
+            const searchable =
+              `${data.callsign || ""} ${data.country || ""}`.toLowerCase();
+            if (query !== "" && !searchable.includes(query)) {
+              hidden = true;
+            }
+
+            if (
+              filterHideGrounded &&
+              (data.alt || 0) < 50 &&
+              (data.speed || 0) < 5
+            ) {
+              hidden = true;
+            }
+
+            if (
+              filterCommercial &&
+              (!data.callsign || data.callsign.length < 3)
+            ) {
+              hidden = true;
+            }
+
+            if (!hidden) {
+              data.hiddenBySearch = false;
+              matchCount++;
+            } else {
+              data.hiddenBySearch = true;
+            }
+          });
+
+          flightLayer.changed();
+
+          const resultsDiv = document.getElementById("search-results");
+          if (query !== "") {
+            resultsDiv.classList.remove("hidden");
+            resultsDiv.innerHTML = `<div class="p-2 text-xs text-center text-gray-400 font-mono">${matchCount} matches found</div>`;
+          } else {
+            resultsDiv.classList.add("hidden");
+          }
+        }, 300);
+      }
+
+      function updateDatalist(flights) {
+        const datalist = document.getElementById("liveFlightsOptions");
+        datalist.innerHTML = "";
+        flights.forEach((f) => {
+          if (f.callsign && f.callsign.trim() !== "") {
+            const option = document.createElement("option");
+            option.value = f.callsign.trim();
+            datalist.appendChild(option);
+          }
+        });
+      }
+
+      // TAB NAVIGATION LOGIC
+      function toggleTab(tabId) {
+        // Reset all tab styling
+        const tabs = ["flights", "weather", "daynight", "qibla"];
+        tabs.forEach((t) => {
+          document
+            .getElementById("tab-" + t)
+            .classList.replace("text-blue-400", "text-gray-400");
+        });
+        document
+          .getElementById("tab-" + tabId)
+          .classList.replace("text-gray-400", "text-blue-400");
+
+        // Set map layers visibility
+        flightLayer.setVisible(tabId === "flights");
+        cloudsLayer.setVisible(tabId === "weather" || tabId === "daynight");
+        rainLayer.setVisible(tabId === "weather");
+        dayNightLayer.setVisible(tabId === "daynight");
+        qiblaLayer.setVisible(tabId === "qibla");
+
+        // Sub-modals logic
+        document.getElementById("weather-modal").classList.add("hidden");
+        document.getElementById("flights-modal").classList.add("hidden");
+        document.getElementById("settings-modal").classList.add("hidden");
+        document.getElementById("daynight-modal").classList.add("hidden");
+        document.getElementById("qibla-hud").classList.add("hidden");
+        document.getElementById("qibla-hud").classList.remove("flex");
+        closePopup();
+
+        if (tabId === "weather") {
+          document.getElementById("weather-modal").classList.remove("hidden");
+          populateTenDayForecast();
+        }
+        if (tabId === "settings") {
+          document.getElementById("settings-modal").classList.remove("hidden");
+        }
+        if (
+          tabId === "flights" &&
+          document
+            .getElementById("tab-flights")
+            .classList.contains("text-blue-400")
+        ) {
+          // If it's already active and user clicks again, open filters
+          document.getElementById("flights-modal").classList.remove("hidden");
+        }
+        if (tabId === "daynight") {
+          document.getElementById("daynight-modal").classList.remove("hidden");
+          // Show layers based on individual toggle states
+          dayNightLayer.setVisible(astroVis.nightfilter);
+          if (typeof starsLayer !== 'undefined') starsLayer.setVisible(astroVis.stars);
+          if (typeof sunLayer !== 'undefined') sunLayer.setVisible(astroVis.sun);
+          if (typeof moonLayer !== 'undefined') moonLayer.setVisible(astroVis.moon);
+          if (typeof latCircleLayer !== 'undefined') latCircleLayer.setVisible(astroVis.latcircles);
+          updateAstronomicalPoints();
+        } else {
+          // Hide all astro layers when not in daynight tab
+          if (typeof starsLayer !== 'undefined') starsLayer.setVisible(false);
+          if (typeof sunLayer !== 'undefined') sunLayer.setVisible(false);
+          if (typeof moonLayer !== 'undefined') moonLayer.setVisible(false);
+          if (typeof latCircleLayer !== 'undefined') latCircleLayer.setVisible(false);
+        }
+        if (tabId === 'qibla') {
+            document.getElementById('qibla-hud').classList.remove('hidden');
+            document.getElementById('qibla-hud').classList.add('flex');
+            
+            const frameQibla = () => {
+                const meccaProj = ol.proj.transform([39.8262, 21.4225], 'EPSG:4326', 'EPSG:CUSTOM_AEQD');
+                const userProj = ol.proj.transform([userLon, userLat], 'EPSG:4326', 'EPSG:CUSTOM_AEQD');
+                const extent = ol.extent.boundingExtent([meccaProj, userProj]);
+                // Pad to leave room for the top heading element
+                view.fit(extent, { padding: [150, 50, 150, 50], duration: 1500, maxZoom: 8 });
+                document.getElementById('qibla-auth-btn').style.display = 'none';
+            };
+
+            // Zoom closely to user location when entering Qibla mode and auto-request gyro if possible
+            if (userLat !== 24.7136 || userLon !== 46.6753) {
+                frameQibla();
+            } else {
+                document.getElementById('qibla-auth-btn').style.display = 'block';
+            }
+        } else {
+            // Reset rotation when leaving Qibla
+            view.animate({ rotation: 0, duration: 500 });
+        }
+      }
+
+      let featureVis = {
+        flights: true,
+        weather: true,
+        daynight: true,
+        qibla: true,
+        citylights: false,
+      };
+      function toggleFeatureVisibility(feature) {
+        featureVis[feature] = !featureVis[feature];
+        const icon = document.getElementById(`toggle-vis-${feature}`);
+        const tab = document.getElementById(`tab-${feature}`);
+
+        if (feature === 'citylights') {
+          cityLightsLayer.setVisible(featureVis.citylights);
+          if (featureVis.citylights) {
+            icon.classList.replace("ph-circle", "ph-check-circle");
+            icon.classList.replace("text-gray-500", "text-yellow-400");
+            // Show city lights only at night
+            const hour = new Date().getUTCHours();
+            if (hour > 6 && hour < 18) {
+              alert('City lights are most visible during night hours');
+            }
+          } else {
+            icon.classList.replace("ph-check-circle", "ph-circle");
+            icon.classList.replace("text-yellow-400", "text-gray-500");
+          }
+          return;
+        }
+
+        if (featureVis[feature]) {
+          icon.classList.replace("ph-circle", "ph-check-circle");
+          icon.classList.replace("text-gray-400", "text-blue-400");
+          tab.classList.remove("hidden");
+          tab.classList.add("flex");
+        } else {
+          icon.classList.replace("ph-check-circle", "ph-circle");
+          icon.classList.replace("text-blue-400", "text-gray-400");
+          tab.classList.add("hidden");
+          tab.classList.remove("flex");
+
+          if (tab.classList.contains("text-blue-400")) toggleTab("settings");
+
+          if (feature === "flights") flightLayer.setVisible(false);
+          if (feature === "weather") {
+            cloudsLayer.setVisible(false);
+            rainLayer.setVisible(false);
+          }
+          if (feature === "daynight") dayNightLayer.setVisible(false);
+          if (feature === "qibla") qiblaLayer.setVisible(false);
+        }
+      }
+
+      // Qibla Compass logic
+      let deviceHeading = 0;
+
+      function locateUserForQibla() {
+          if (navigator.geolocation) {
+              navigator.geolocation.getCurrentPosition(pos => {
+                  userLat = pos.coords.latitude;
+                  userLon = pos.coords.longitude;
+                  updateQiblaLine();
+                  const meccaProj = ol.proj.transform([39.8262, 21.4225], 'EPSG:4326', 'EPSG:CUSTOM_AEQD');
+                  const userProj = ol.proj.transform([userLon, userLat], 'EPSG:4326', 'EPSG:CUSTOM_AEQD');
+                  const extent = ol.extent.boundingExtent([meccaProj, userProj]);
+                  view.fit(extent, { padding: [150, 50, 150, 50], duration: 1500, maxZoom: 8 });
+                  document.getElementById('qibla-auth-btn').style.display = 'none';
+              });
+          }
+      }
+
+      document
+        .getElementById("qibla-auth-btn")
+        .addEventListener("click", () => {
+          if (
+            typeof DeviceOrientationEvent !== "undefined" &&
+            typeof DeviceOrientationEvent.requestPermission === "function"
+          ) {
+            DeviceOrientationEvent.requestPermission()
+              .then((perm) => {
+                if (perm === "granted") {
+                  locateUserForQibla();
+                }
+              })
+              .catch(() => {
+                  locateUserForQibla();
+              });
+          } else {
+              locateUserForQibla();
+          }
+        });
+
+      function handleOrientation(e) {
+        let alpha = e.alpha;
+        let webkitCompassHeading = e.webkitCompassHeading;
+        // On iOS, use webkitCompassHeading
+        if (webkitCompassHeading) {
+          deviceHeading = webkitCompassHeading;
+        } else if (alpha) {
+          deviceHeading = 360 - alpha; // Android provides alpha relative to starting position technically, but for mock purposes:
+        }
+        // Rotate Map View if Qibla is active
+        if (document.getElementById("qibla-hud").classList.contains("flex")) {
+          // Determine bearing from user to Kaaba
+          // Map rotation applies a physical rotation around the view center
+          view.setRotation((-deviceHeading * Math.PI) / 180);
+          document.getElementById("qibla-hud-dial").style.transform =
+            `rotate(${-deviceHeading}deg)`;
+        }
+      }
+
+      // Astronomical (Day/Night) logic - SEPARATE LAYERS
+      const sunSource = new ol.source.Vector();
+      const sunLayer = new ol.layer.Vector({ source: sunSource, zIndex: 12 });
+
+      const moonSource = new ol.source.Vector();
+      const moonLayer = new ol.layer.Vector({ source: moonSource, zIndex: 12 });
+
+      const starsSource = new ol.source.Vector();
+      const starsLayer = new ol.layer.Vector({ source: starsSource, zIndex: 11 });
+
+      const latCircleSource = new ol.source.Vector();
+      const latCircleLayer = new ol.layer.Vector({ source: latCircleSource, zIndex: 10, visible: false });
+
+      map.addLayer(latCircleLayer);
+      map.addLayer(starsLayer);
+      map.addLayer(sunLayer);
+      map.addLayer(moonLayer);
+
+      // Build latitude circles (Equator, Cancer, Capricorn)
+      function buildLatCircles() {
+        latCircleSource.clear();
+        const circles = [
+          { lat: 0, color: 'rgba(255,255,255,0.4)', label: 'Equator' },
+          { lat: 23.44, color: 'rgba(255,200,50,0.5)', label: 'Cancer' },
+          { lat: -23.44, color: 'rgba(100,200,255,0.5)', label: 'Capricorn' },
+        ];
+        circles.forEach(c => {
+          const pts = [];
+          for (let lon = -180; lon <= 180; lon += 1) {
+            pts.push(ol.proj.transform([lon, c.lat], 'EPSG:4326', 'EPSG:CUSTOM_AEQD'));
+          }
+          const f = new ol.Feature(new ol.geom.LineString(pts));
+          f.setStyle(new ol.style.Style({
+            stroke: new ol.style.Stroke({ color: c.color, width: 1.5, lineDash: [8, 6] })
+          }));
+          latCircleSource.addFeature(f);
+          // Label at lon=0
+          const labelPt = ol.proj.transform([0, c.lat], 'EPSG:4326', 'EPSG:CUSTOM_AEQD');
+          const lf = new ol.Feature(new ol.geom.Point(labelPt));
+          lf.setStyle(new ol.style.Style({
+            text: new ol.style.Text({
+              text: c.label + ' (' + c.lat + '°)',
+              fill: new ol.style.Fill({ color: c.color }),
+              stroke: new ol.style.Stroke({ color: 'rgba(0,0,0,0.7)', width: 3 }),
+              font: '11px sans-serif',
+              offsetY: -12
+            })
+          }));
+          latCircleSource.addFeature(lf);
+        });
+      }
+      buildLatCircles();
+
+      // Astro layer visibility toggles
+      let astroVis = { nightfilter: true, stars: true, sun: true, moon: true, latcircles: false };
+
+      function toggleAstroLayer(key) {
+        astroVis[key] = !astroVis[key];
+        const btn = document.getElementById('btn-toggle-' + key);
+        if (astroVis[key]) {
+          btn.classList.add('ring-2', 'bg-white/10');
+        } else {
+          btn.classList.remove('ring-2', 'bg-white/10');
+        }
+        if (key === 'nightfilter') dayNightLayer.setVisible(astroVis.nightfilter);
+        if (key === 'stars') starsLayer.setVisible(astroVis.stars);
+        if (key === 'sun') sunLayer.setVisible(astroVis.sun);
+        if (key === 'moon') moonLayer.setVisible(astroVis.moon);
+        if (key === 'latcircles') latCircleLayer.setVisible(astroVis.latcircles);
+      }
+
+      function updateAstronomicalPoints() {
+        sunSource.clear();
+        moonSource.clear();
+        starsSource.clear();
+
+        const now = new Date();
+        const timeUTC = now.getTime();
+        const d = timeUTC / 86400000 - 10957.5; // Days since J2000
+
+        // Sun precise position
+        const g = (357.529 + 0.98560028 * d) % 360;
+        const q = (280.459 + 0.98564736 * d) % 360;
+        const L =
+          (q +
+            1.915 * Math.sin((g * Math.PI) / 180) +
+            0.02 * Math.sin((2 * g * Math.PI) / 180)) %
+          360;
+        const ep = 23.439 - 0.00000036 * d;
+
+        let sun_ra =
+          (Math.atan2(
+            Math.cos((ep * Math.PI) / 180) * Math.sin((L * Math.PI) / 180),
+            Math.cos((L * Math.PI) / 180),
+          ) *
+            180) /
+          Math.PI;
+        if (sun_ra < 0) sun_ra += 360;
+        let sun_dec =
+          (Math.asin(
+            Math.sin((ep * Math.PI) / 180) * Math.sin((L * Math.PI) / 180),
+          ) *
+            180) /
+          Math.PI;
+
+        let gmst = (280.46061837 + 360.98564736629 * d) % 360;
+        if (gmst < 0) gmst += 360;
+
+        let subSolarLon = (sun_ra - gmst) % 360;
+        if (subSolarLon > 180) subSolarLon -= 360;
+        if (subSolarLon < -180) subSolarLon += 360;
+        let subSolarLat = sun_dec;
+
+        const subSolarCoord = ol.proj.transform(
+          [subSolarLon, subSolarLat],
+          "EPSG:4326",
+          "EPSG:CUSTOM_AEQD",
+        );
+        const sunFeature = new ol.Feature(new ol.geom.Point(subSolarCoord));
+        sunFeature.setStyle(
+          new ol.style.Style({
+            image: new ol.style.Icon({
+              src: 'data:image/svg+xml;utf8,<svg width="40" height="40" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><defs><radialGradient id="sunGlow" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="%23fef08a" stop-opacity="1" /><stop offset="40%" stop-color="%23fbbf24" stop-opacity="0.8" /><stop offset="100%" stop-color="%23f59e0b" stop-opacity="0" /></radialGradient></defs><circle cx="12" cy="12" r="10" fill="url(%23sunGlow)" /><circle cx="12" cy="12" r="4" fill="%23fef9c3" filter="drop-shadow(0 0 4px %23fde047)" /></svg>',
+            }),
+          }),
+        );
+
+        // Moon precise position
+        const lm = (218.316 + 13.176396 * d) % 360;
+        const mm = (134.963 + 13.064993 * d) % 360;
+        const f = (93.272 + 13.22935 * d) % 360;
+        const lunarLon = (lm + 6.289 * Math.sin((mm * Math.PI) / 180)) % 360;
+        const lunarLat = 5.128 * Math.sin((f * Math.PI) / 180);
+
+        let m_ra =
+          (Math.atan2(
+            Math.sin((lunarLon * Math.PI) / 180) *
+              Math.cos((ep * Math.PI) / 180) -
+              Math.tan((lunarLat * Math.PI) / 180) *
+                Math.sin((ep * Math.PI) / 180),
+            Math.cos((lunarLon * Math.PI) / 180),
+          ) *
+            180) /
+          Math.PI;
+        let m_dec =
+          (Math.asin(
+            Math.sin((lunarLat * Math.PI) / 180) *
+              Math.cos((ep * Math.PI) / 180) +
+              Math.cos((lunarLat * Math.PI) / 180) *
+                Math.sin((ep * Math.PI) / 180) *
+                Math.sin((lunarLon * Math.PI) / 180),
+          ) *
+            180) /
+          Math.PI;
+
+        if (m_ra < 0) m_ra += 360;
+        let subLunarLon = (m_ra - gmst) % 360;
+        if (subLunarLon > 180) subLunarLon -= 360;
+        if (subLunarLon < -180) subLunarLon += 360;
+        let subLunarLat = m_dec;
+
+        // Moon phase calculation (elongation angle method)
+        let phaseAngle = (lunarLon - L) % 360;
+        if (phaseAngle < 0) phaseAngle += 360;
+        // phaseAngle: 0=new, 90=first quarter, 180=full, 270=last quarter
+        // illumination fraction
+        let illum = (1 - Math.cos(phaseAngle * Math.PI / 180)) / 2;
+
+        const subLunarCoord = ol.proj.transform(
+          [subLunarLon, subLunarLat],
+          "EPSG:4326",
+          "EPSG:CUSTOM_AEQD",
+        );
+
+        // Moon phase SVG rendering
+        // illum: 0=new moon, 0.5=quarter, 1=full moon
+        // phaseAngle: 0-180 waxing, 180-360 waning
+        const R = 6;
+        const cx = 12, cy = 12;
+        const moonDef = `<defs><filter id="moonGlow"><feGaussianBlur stdDeviation="1" result="coloredBlur"/><feMerge><feMergeNode in="coloredBlur"/><feMergeNode in="SourceGraphic"/></feMerge></filter><clipPath id="moon-clip"><circle cx="${cx}" cy="${cy}" r="${R}" /></clipPath><pattern id="mare" x="0" y="0" width="12" height="12" patternUnits="userSpaceOnUse"><path d="M 3 3 Q 5 1 7 4 T 5 8 Z" fill="%2394a3b8" opacity="0.5"/><path d="M 8 7 Q 10 9 9 11 T 6 10 Z" fill="%2394a3b8" opacity="0.4"/><circle cx="2" cy="10" r="1.5" fill="%23e2e8f0" opacity="0.6"/><circle cx="10" cy="2" r="1" fill="%23cbd5e1" opacity="0.3"/></pattern></defs>`;
+        let moonSvgPath = `<circle cx="${cx}" cy="${cy}" r="${R}" fill="%23f0f0e8" />`;
+        moonSvgPath += `<circle cx="${cx}" cy="${cy}" r="${R}" fill="url(%23mare)" />`;
+
+        // Moon phase rendering using standard astronomical convention
+        // illum: 0=new moon, 0.5=quarter, 1=full moon
+        // phaseAngle: 0-180 waxing (right side lit), 180-360 waning (left side lit)
+        let shadowSvg = '';
+        if (illum < 0.995) {
+          const isWaxing = (phaseAngle <= 180);
+          const top = cy - R;
+          const bot = cy + R;
+          
+          // terminatorX: position of the terminator ellipse rx
+          // When illum=1 (full): no shadow needed
+          // When illum=0.5 (quarter): terminator is a straight line (rx=0)
+          // When illum=0 (new): full shadow
+          // cos(phase) maps: 0°→1, 90°→0, 180°→-1, 270°→0, 360°→1
+          const terminatorRx = Math.abs(R * Math.cos(phaseAngle * Math.PI / 180));
+          
+          if (isWaxing) {
+            // Waxing: right side is lit, shadow on the LEFT
+            // Draw semicircle on the left side, then terminator arc back
+            if (illum < 0.5) {
+              // Waxing crescent: less than half lit — shadow covers more than half
+              shadowSvg = `<path d="M ${cx} ${top} A ${R} ${R} 0 0 0 ${cx} ${bot} A ${terminatorRx} ${R} 0 0 0 ${cx} ${top} Z" fill="%23020617" opacity="0.95" />`;
+            } else {
+              // Waxing gibbous: more than half lit — shadow covers less than half
+              shadowSvg = `<path d="M ${cx} ${top} A ${R} ${R} 0 0 0 ${cx} ${bot} A ${terminatorRx} ${R} 0 0 1 ${cx} ${top} Z" fill="%23020617" opacity="0.95" />`;
+            }
+          } else {
+            // Waning: left side is lit, shadow on the RIGHT
+            if (illum < 0.5) {
+              // Waning crescent
+              shadowSvg = `<path d="M ${cx} ${top} A ${R} ${R} 0 0 1 ${cx} ${bot} A ${terminatorRx} ${R} 0 0 1 ${cx} ${top} Z" fill="%23020617" opacity="0.95" />`;
+            } else {
+              // Waning gibbous (current phase ~85%) — small shadow on right
+              shadowSvg = `<path d="M ${cx} ${top} A ${R} ${R} 0 0 1 ${cx} ${bot} A ${terminatorRx} ${R} 0 0 0 ${cx} ${top} Z" fill="%23020617" opacity="0.95" />`;
+            }
+          }
+        }
+        moonSvgPath += shadowSvg;
+
+        const moonFeature = new ol.Feature(new ol.geom.Point(subLunarCoord));
+        moonFeature.setStyle(
+          new ol.style.Style({
+            image: new ol.style.Icon({
+              src: `data:image/svg+xml;utf8,<svg width="40" height="40" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">${moonDef}<g clip-path="url(%23moon-clip)" filter="url(%23moonGlow)">${moonSvgPath}</g></svg>`,
+            }),
+          }),
+        );
+
+        // Authentic Constellations from Hipparcos/BSC catalog (RA in degrees, Dec in degrees)
+        const starFeatures = [];
+
+        // Each star: [RA_deg, Dec_deg, magnitude]. Segments connect adjacent stars.
+        const constellations = [
+            { name: "Orion", segments: [
+                // Betelgeuse → Meissa → Bellatrix
+                [[88.79, 7.41], [83.78, 9.93], [81.28, 6.35]],
+                // Bellatrix → Mintaka → Alnilam → Alnitak → Saiph
+                [[81.28, 6.35], [83.00, -0.30], [84.05, -1.20], [85.19, -1.94], [86.94, -8.20]],
+                // Betelgeuse → Alnitak → Rigel
+                [[88.79, 7.41], [85.19, -1.94], [78.63, -8.20]],
+                // Bellatrix → Rigel
+                [[81.28, 6.35], [78.63, -8.20]],
+            ]},
+            { name: "Ursa Major", segments: [
+                // Big Dipper: Dubhe→Merak→Phecda→Megrez→Alioth→Mizar→Alkaid
+                [[165.93, 61.75], [165.46, 56.38], [178.46, 53.69], [183.86, 57.03], [193.51, 55.96], [200.98, 54.93], [206.89, 49.31]],
+            ]},
+            { name: "Cassiopeia", segments: [
+                // Caph→Schedar→Gamma→Ruchbah→Segin
+                [[2.29, 59.15], [10.13, 56.54], [14.18, 60.72], [21.45, 60.24], [28.60, 63.67]],
+            ]},
+            { name: "Crux", segments: [
+                // Alpha→Gamma (vertical)
+                [[186.65, -63.10], [187.79, -57.11]],
+                // Beta→Delta (horizontal)
+                [[191.93, -59.69], [183.79, -58.75]],
+            ]},
+            { name: "Scorpius", segments: [
+                // Graffias→Dschubba→Antares→Tau→Epsilon→Shaula→Lesath
+                [[240.08, -22.62], [240.08, -22.62], [247.35, -26.43], [248.97, -28.22], [252.54, -34.29], [263.40, -37.10], [262.69, -37.30]],
+                // Antares core chain
+                [[247.35, -26.43], [252.97, -38.05], [258.04, -43.24], [263.40, -37.10]],
+            ]},
+            { name: "Cygnus", segments: [
+                // Deneb→Sadr→Albireo (body)
+                [[310.36, 45.28], [305.56, 40.26], [292.68, 27.96]],
+                // Wings: Gienah→Sadr→Delta
+                [[311.55, 33.97], [305.56, 40.26], [296.24, 45.13]],
+            ]},
+            { name: "Taurus", segments: [
+                // Aldebaran→Ain→Hyadum→Zeta Tau
+                [[68.98, 16.51], [67.15, 19.18], [64.95, 15.87]],
+                // Aldebaran→Elnath
+                [[68.98, 16.51], [81.57, 28.61]],
+                // Zeta Tau
+                [[68.98, 16.51], [84.41, 21.14]],
+            ]},
+            { name: "Leo", segments: [
+                // Regulus→Eta→Algieba→Zosma→Denebola
+                [[152.09, 11.97], [154.17, 16.76], [146.46, 19.84], [168.53, 20.52], [177.26, 14.57]],
+                // Regulus→Chertan→Denebola
+                [[152.09, 11.97], [168.56, 15.43], [177.26, 14.57]],
+            ]},
+            { name: "Gemini", segments: [
+                // Pollux→Castor
+                [[116.33, 28.03], [113.65, 31.89]],
+                // Pollux→Wasat→Mebsuta→Tejat
+                [[116.33, 28.03], [110.03, 21.98], [100.98, 25.13], [95.74, 22.51]],
+                // Castor→Mebsuta
+                [[113.65, 31.89], [100.98, 25.13]],
+            ]},
+            { name: "Canis Major", segments: [
+                // Sirius→Murzim→Wezen→Aludra
+                [[101.29, -16.72], [95.67, -17.96], [107.10, -26.39], [111.02, -29.30]],
+                // Sirius→Wezen
+                [[101.29, -16.72], [107.10, -26.39]],
+            ]},
+        ];
+
+        constellations.forEach(c => {
+            c.segments.forEach(segment => {
+                const zcoords = segment.map(p => {
+                    // Convert RA to geographic longitude via sidereal time
+                    let slon = (p[0] - gmst) % 360;
+                    if (slon > 180) slon -= 360;
+                    if (slon < -180) slon += 360;
+                    let slat = p[1];
+                    return ol.proj.transform([slon, slat], 'EPSG:4326', 'EPSG:CUSTOM_AEQD');
+                });
+                
+                const constellationFeature = new ol.Feature(new ol.geom.LineString(zcoords));
+                constellationFeature.setStyle(new ol.style.Style({
+                    stroke: new ol.style.Stroke({ color: 'rgba(200, 220, 255, 0.35)', width: 1, lineDash: [3, 5] })
+                }));
+                starFeatures.push(constellationFeature);
+
+                zcoords.forEach(pt => {
+                    const sf = new ol.Feature(new ol.geom.Point(pt));
+                    sf.setStyle(new ol.style.Style({
+                        image: new ol.style.Circle({ radius: 2, fill: new ol.style.Fill({color: 'rgba(255, 255, 255, 0.95)'}), stroke: new ol.style.Stroke({color: 'rgba(120, 180, 255, 0.4)', width: 3}) })
+                    }));
+                    starFeatures.push(sf);
+                });
+            });
+        });
+
+        // Random background stars (seeded positions for consistency across zooms)
+        const starSeed = 42;
+        function seededRandom(seed) {
+          let x = Math.sin(seed) * 10000;
+          return x - Math.floor(x);
+        }
+        for (let i = 0; i < 80; i++) {
+          const sRA = seededRandom(starSeed + i * 7.3) * 360;
+          const sDec = seededRandom(starSeed + i * 13.1) * 160 - 80;
+          let slon = (sRA - gmst) % 360;
+          if (slon > 180) slon -= 360;
+          if (slon < -180) slon += 360;
+          const sCoord = ol.proj.transform(
+            [slon, sDec],
+            "EPSG:4326",
+            "EPSG:CUSTOM_AEQD",
+          );
+          const sf = new ol.Feature(new ol.geom.Point(sCoord));
+          const brightness = seededRandom(starSeed + i * 3.7);
+          sf.setStyle(
+            new ol.style.Style({
+              image: new ol.style.Circle({
+                radius: 0.5 + brightness * 1.5,
+                fill: new ol.style.Fill({
+                  color: `rgba(255,255,255,${0.3 + brightness * 0.6})`,
+                }),
+              }),
+            }),
+          );
+          starFeatures.push(sf);
+        }
+
+        sunSource.addFeature(sunFeature);
+        moonSource.addFeature(moonFeature);
+        starsSource.addFeatures(starFeatures);
+
+        // Update info widgets
+        const sunLatEl = document.getElementById('sun-lat-info');
+        const moonLatEl = document.getElementById('moon-lat-info');
+        const seasonEl = document.getElementById('season-info');
+        if (sunLatEl) sunLatEl.textContent = subSolarLat.toFixed(2) + '°';
+        if (moonLatEl) moonLatEl.textContent = subLunarLat.toFixed(2) + '°';
+        if (seasonEl) {
+          const month = now.getMonth();
+          let season = '';
+          if (subSolarLat > 0) season = '☀️ Sun heading toward Cancer (Summer Solstice Jun 21)';
+          else season = '❄️ Sun heading toward Capricorn (Winter Solstice Dec 21)';
+          seasonEl.textContent = season;
+        }
+      }
+
+      let isSpeedKm = true;
+      let isTempC = true;
+
+      function toggleSpeedUnit() {
+        isSpeedKm = !isSpeedKm;
+        document.getElementById("unit-speed-label").innerText = isSpeedKm
+          ? "Speed: km/h"
+          : "Speed: mph";
+        if (selectedFlight) selectFlight(selectedFlight); // Refresh popup speeds
+      }
+      function toggleTempUnit() {
+        isTempC = !isTempC;
+        document.getElementById("unit-temp-label").innerText = isTempC
+          ? "Temp: °C"
+          : "Temp: °F";
+        fetchWeather(); // Refresh current weather unit
+      }
+
+      let azanEnabled = false;
+      let selectedAzanSound = 'makkah';
+      
+      function toggleAzan() {
+        azanEnabled = !azanEnabled;
+        const label = document.getElementById("azan-label");
+        const btn = document.getElementById("azan-enable-btn");
+        const selector = document.getElementById("azan-selector");
+
+        if (azanEnabled) {
+          label.innerText = "Azan Enabled";
+          btn.classList.add(
+            "bg-green-600/30",
+            "border-green-500/50",
+            "text-green-400",
+          );
+          btn.classList.remove("bg-white/5", "border-white/10", "text-white");
+          selector.classList.remove('hidden');
+          // Request notification permission
+          if ('Notification' in window) {
+            Notification.requestPermission();
+          }
+        } else {
+          label.innerText = "Enable Azan Alerts";
+          btn.classList.remove(
+            "bg-green-600/30",
+            "border-green-500/50",
+            "text-green-400",
+          );
+          btn.classList.add("bg-white/5", "border-white/10", "text-white");
+          selector.classList.add('hidden');
+        }
+        AppState.save(); // Save azan preference
+      }
+      
+      function selectAzanSound(sound) {
+        selectedAzanSound = sound;
+        console.log('Selected Azan:', sound);
+        AppState.save(); // Save sound preference
+      }
+
+      function weatherCodeToIcon(code) {
+        if (code <= 1) return ['ph-sun', 'text-yellow-400'];
+        if (code <= 3) return ['ph-cloud-sun', 'text-orange-300'];
+        if (code <= 48) return ['ph-cloud-fog', 'text-gray-300'];
+        if (code <= 57) return ['ph-cloud-rain', 'text-blue-300'];
+        if (code <= 67) return ['ph-cloud-rain', 'text-blue-400'];
+        if (code <= 77) return ['ph-snowflake', 'text-cyan-200'];
+        if (code <= 82) return ['ph-cloud-rain', 'text-blue-500'];
+        if (code <= 86) return ['ph-snowflake', 'text-cyan-300'];
+        if (code <= 99) return ['ph-cloud-lightning', 'text-purple-400'];
+        return ['ph-cloud', 'text-gray-400'];
+      }
+
+      async function populateTenDayForecast() {
+        const container = document.getElementById("ten-day-forecast-container");
+        container.innerHTML = '';
+
+        const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        const tempUnit = isTempC ? 'celsius' : 'fahrenheit';
+
+        try {
+          const res = await fetch(
+            `https://api.open-meteo.com/v1/forecast?latitude=${userLat}&longitude=${userLon}&daily=weather_code,temperature_2m_max,temperature_2m_min&temperature_unit=${tempUnit}&timezone=auto&forecast_days=10`
+          );
+          const data = await res.json();
+          const daily = data.daily;
+
+          for (let i = 0; i < daily.time.length; i++) {
+            const date = new Date(daily.time[i] + 'T00:00:00');
+            const dayName = i === 0 ? 'Today' : days[date.getDay()];
+            const [iconClass, iconColor] = weatherCodeToIcon(daily.weather_code[i]);
+            const high = Math.round(daily.temperature_2m_max[i]);
+            const low = Math.round(daily.temperature_2m_min[i]);
+
+            const item = document.createElement('div');
+            item.className = 'flex flex-col items-center justify-between min-w-[50px] p-2 bg-white/5 rounded-lg border border-white/5';
+            item.innerHTML = `
+              <div class="text-[9px] text-gray-400 uppercase">${dayName}</div>
+              <i class="ph-fill ${iconClass} text-lg my-1 ${iconColor}"></i>
+              <div class="text-xs font-semibold text-white">${high}°</div>
+              <div class="text-[10px] text-gray-500">${low}°</div>
+            `;
+            container.appendChild(item);
+          }
+        } catch(e) {
+          container.innerHTML = '<div class="text-xs text-gray-500 p-2">Forecast unavailable</div>';
+        }
+      }
+
+      let userLat = 24.7136;
+      let userLon = 46.6753; // Default to Riyadh
+      const kaabaLonLat = [39.8262, 21.4225];
+
+      function updateQiblaLine() {
+        if (typeof qiblaFeature !== "undefined") {
+          const startNode = ol.proj.fromLonLat([userLon, userLat]);
+          const endNode = ol.proj.fromLonLat(kaabaLonLat);
+          qiblaFeature.getGeometry().setCoordinates([startNode, endNode]);
+          if (typeof userMarkerFeature !== "undefined") {
+            userMarkerFeature.getGeometry().setCoordinates(startNode);
+          }
+        }
+      }
+
+      function requestGyroAndLocation() {
+        // Location Request
+        if (navigator.geolocation) {
+          navigator.geolocation.watchPosition(
+            (pos) => {
+              userLat = pos.coords.latitude;
+              userLon = pos.coords.longitude;
+              document.getElementById("weather-loc").innerText = "LOCAL GPS";
+              updateQiblaLine();
+              fetchWeather();
+            },
+            (err) => {
+              document.getElementById("weather-loc").innerText = "RIYADH";
+              fetchWeather();
+            },
+            { enableHighAccuracy: true },
+          );
+        }
+
+        // Gyroscope Request
+        if (
+          typeof DeviceOrientationEvent !== "undefined" &&
+          typeof DeviceOrientationEvent.requestPermission === "function"
+        ) {
+          DeviceOrientationEvent.requestPermission()
+            .then((permissionState) => {
+              if (permissionState === "granted") {
+                window.addEventListener("deviceorientation", handleOrientation);
+              }
+            })
+            .catch(console.error);
+        } else {
+          window.addEventListener(
+            "deviceorientationabsolute",
+            handleOrientation,
+          );
+          window.addEventListener("deviceorientation", handleOrientation); // Android fallback
+        }
+
+        document.getElementById("qibla-auth-btn").classList.add("hidden");
+      }
+
+      async function fetchAQI() {
+        try {
+          const res = await fetch(
+            `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${userLat}&longitude=${userLon}&current=us_aqi`
+          );
+          const data = await res.json();
+          const aqi = Math.round(data.current.us_aqi);
+          let label, colorClass, gradientFrom, gradientTo, borderColor;
+          if (aqi <= 50) {
+            label = 'Good'; colorClass = 'text-green-400';
+            gradientFrom = 'from-green-500/10'; gradientTo = 'to-green-500/5'; borderColor = 'border-green-500/30';
+          } else if (aqi <= 100) {
+            label = 'Moderate'; colorClass = 'text-yellow-400';
+            gradientFrom = 'from-yellow-500/10'; gradientTo = 'to-yellow-500/5'; borderColor = 'border-yellow-500/30';
+          } else if (aqi <= 150) {
+            label = 'Unhealthy (Sensitive)'; colorClass = 'text-orange-400';
+            gradientFrom = 'from-orange-500/10'; gradientTo = 'to-orange-500/5'; borderColor = 'border-orange-500/30';
+          } else {
+            label = 'Unhealthy'; colorClass = 'text-red-400';
+            gradientFrom = 'from-red-500/10'; gradientTo = 'to-red-500/5'; borderColor = 'border-red-500/30';
+          }
+          document.getElementById('aqi-value').innerText = `${aqi} - ${label}`;
+          document.getElementById('aqi-value').className = `text-xs ${colorClass}`;
+          const widget = document.getElementById('aqi-widget');
+          widget.className = `bg-gradient-to-r ${gradientFrom} ${gradientTo} ${borderColor} border rounded-xl p-3 mb-4 flex justify-between items-center`;
+          document.getElementById('aqi-icon').className = `text-3xl ${colorClass.replace('text-', 'text-')}/50`;
+        } catch(e) {
+          console.error('AQI fetch error', e);
+        }
+      }
+
+      async function fetchRainViewer() {
+        try {
+          const res = await fetch(
+            "https://api.rainviewer.com/public/weather-maps.json",
+          );
+          const data = await res.json();
+          const latestPath = data.radar.past[data.radar.past.length - 1].path;
+          const host = data.host;
+          rainLayer.setSource(
+            new ol.source.XYZ({
+              projection: "EPSG:3857",
+              url: `${host}${latestPath}/256/{z}/{x}/{y}/2/1_1.png`,
+              crossOrigin: "Anonymous",
+              maxZoom: 18,
+            }),
+          );
+        } catch (e) {
+          console.error("RainViewer API err", e);
+        }
+      }
+
+      async function fetchWeather() {
+        try {
+          const res = await fetch(
+            `https://api.open-meteo.com/v1/forecast?latitude=${userLat}&longitude=${userLon}&current_weather=true&temperature_unit=${isTempC ? "celsius" : "fahrenheit"}`,
+          );
+          const data = await res.json();
+          const cw = data.current_weather;
+          document.getElementById("temp").innerText =
+            `${Math.round(cw.temperature)}${isTempC ? "°C" : "°F"}`;
+
+          // Update weather icon dynamically
+          const [iconClass, iconColor] = weatherCodeToIcon(cw.weathercode);
+          const wIcon = document.getElementById('weather-icon');
+          wIcon.className = `ph-fill ${iconClass} text-2xl ${iconColor} mb-1`;
+        } catch (e) {
+          console.error("Weather API err", e);
+        }
+      }
+
+      async function fetchPrayers() {
+        try {
+          const res = await fetch(
+            `https://api.aladhan.com/v1/timings?latitude=${userLat}&longitude=${userLon}&method=4`,
+          );
+          const data = await res.json();
+          const timings = data.data.timings;
+          const date = data.data.date;
+          
+          // Update Hijri date
+          const hijriDate = date.hijri;
+          const hijriText = `${hijriDate.day} ${hijriDate.month.en} ${hijriDate.year} AH`;
+          const hijriEl = document.getElementById("hijri-date");
+          if (hijriEl) hijriEl.innerText = hijriText;
+          
+          // Update all prayer times
+          const prayers = ['Fajr', 'Sunrise', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+          prayers.forEach(prayer => {
+            const el = document.getElementById(`prayer-time-${prayer.toLowerCase()}`);
+            if (el) el.innerText = timings[prayer] || '--:--';
+          });
+          
+          // Find the next upcoming prayer
+          const prayerOrder = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+          const now = new Date();
+          const nowMins = now.getHours() * 60 + now.getMinutes();
+          let nextPrayer = null;
+          let nextTime = null;
+          for (const p of prayerOrder) {
+            const parts = timings[p].split(':');
+            const pMins = parseInt(parts[0]) * 60 + parseInt(parts[1]);
+            if (pMins > nowMins) {
+              nextPrayer = p;
+              nextTime = timings[p];
+              break;
+            }
+          }
+          if (!nextPrayer) { nextPrayer = prayerOrder[0]; nextTime = timings[prayerOrder[0]]; }
+          document.getElementById("next-prayer-name").innerText = nextPrayer;
+          document.getElementById("next-prayer-time").innerText = nextTime;
+        } catch (e) {
+          console.error("Prayer API error", e);
+        }
+      }
+
+      async function fetchFlights() {
+        try {
+          const ip = location.hostname === "" ? "localhost" : location.hostname;
+          const res = await fetch(`http://${ip}:3001/api/flights`).catch(() => null);
+          if (!res || !res.ok) return;
+          const json = await res.json();
+          if (json.success && json.data && json.data.ac) {
+            flightSource.clear();
+            const features = [];
+            json.data.ac.forEach((f) => {
+              if (f.lon != null && f.lat != null) {
+                const geom = new ol.geom.Point(
+                  ol.proj.transform(
+                    [f.lon, f.lat],
+                    "EPSG:4326",
+                    "EPSG:CUSTOM_AEQD",
+                  ),
+                );
+                const feature = new ol.Feature({
+                  geometry: geom,
+                  flightData: f,
+                });
+                features.push(feature);
+              }
+            });
+            flightSource.addFeatures(features);
+            updateDatalist(json.data.ac);
+            filterFlights();
+          }
+        } catch (e) {
+          console.error("Flight API error", e);
+        }
+      }
+
+      // Initialize Data
+      fetchRainViewer();
+      fetchAQI();
+
+      // Auto-request user location on page load
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          async (pos) => {
+            userLat = pos.coords.latitude;
+            userLon = pos.coords.longitude;
+            updateQiblaLine();
+            fetchWeather();
+            fetchPrayers();
+            fetchAQI();
+            // Reverse geocode for city name
+            try {
+              const geoRes = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${userLat}&lon=${userLon}&format=json&zoom=10`);
+              const geoData = await geoRes.json();
+              const city = geoData.address?.city || geoData.address?.town || geoData.address?.village || geoData.address?.state || 'GPS';
+              document.getElementById('weather-loc').innerText = city.toUpperCase();
+            } catch(e) {
+              document.getElementById('weather-loc').innerText = 'GPS';
+            }
+          },
+          () => {
+            document.getElementById('weather-loc').innerText = 'RIYADH';
+            fetchWeather();
+            fetchPrayers();
+            fetchAQI();
+          },
+          { enableHighAccuracy: true, timeout: 8000 }
+        );
+      } else {
+        fetchWeather();
+        fetchPrayers();
+      }
+
+      // Fetch flights periodically
+      setInterval(fetchFlights, 10000);
+      setTimeout(fetchFlights, 1000); // Wait a second for server to boot
+
+      // ============================================
+      // ADVANCED WEATHER FUNCTIONS
+      // ============================================
+
+      async function fetchMETARStations() {
+        try {
+          const res = await fetch('http://localhost:3001/api/weather/metar-stations');
+          const json = await res.json();
+          if (json.success) {
+            metarSource.clear();
+            json.data.forEach(station => {
+              if (station.lat && station.lon) {
+                const feature = new ol.Feature({
+                  geometry: new ol.geom.Point(ol.proj.transform([station.lon, station.lat], 'EPSG:4326', 'EPSG:CUSTOM_AEQD')),
+                  stationData: station,
+                });
+                metarSource.addFeature(feature);
+              }
+            });
+          }
+        } catch (e) {
+          console.error('METAR stations error:', e);
+        }
+      }
+
+      async function fetchSIGMET() {
+        try {
+          const res = await fetch('http://localhost:3001/api/weather/sigmet');
+          const json = await res.json();
+          if (json.success && json.data) {
+            sigmetSource.clear();
+            // Parse SIGMET polygons
+            json.data.forEach(sig => {
+              if (sig.geometry) {
+                const coords = sig.geometry.coordinates[0].map(c => 
+                  ol.proj.transform(c, 'EPSG:4326', 'EPSG:CUSTOM_AEQD')
+                );
+                const feature = new ol.Feature({
+                  geometry: new ol.geom.Polygon([coords]),
+                  sigmetData: sig,
+                });
+                sigmetSource.addFeature(feature);
+              }
+            });
+          }
+        } catch (e) {
+          console.error('SIGMET error:', e);
+        }
+      }
+
+      // Initialize weather data
+      fetchMETARStations();
+      setInterval(fetchMETARStations, 300000); // Update every 5 minutes
+      fetchSIGMET();
+      setInterval(fetchSIGMET, 600000); // Update every 10 minutes
+
+      // ============================================
+      // STATE PERSISTENCE (LocalStorage)
+      // ============================================
+
+      const AppState = {
+        load() {
+          try {
+            const saved = localStorage.getItem('now_app_state');
+            if (saved) {
+              const state = JSON.parse(saved);
+              
+              // Restore language
+              if (state.language) {
+                currentLang = state.language;
+                document.documentElement.lang = currentLang;
+                document.documentElement.dir = currentLang === 'ar' ? 'rtl' : 'ltr';
+              }
+              
+              // Restore flight icon size
+              if (state.flightIconSize) {
+                flightIconSize = state.flightIconSize;
+                const slider = document.getElementById('flight-size-slider');
+                if (slider) {
+                  slider.value = flightIconSize * 100;
+                  document.getElementById('flight-size-value').innerText = Math.round(flightIconSize * 100) + '%';
+                }
+              }
+              
+              // Restore filters
+              if (state.filterShowNumbers !== undefined) {
+                filterShowNumbers = state.filterShowNumbers;
+                if (filterShowNumbers) {
+                  const icon = document.getElementById('toggle-numbers-icon');
+                  if (icon) {
+                    icon.classList.replace('ph-toggle-left', 'ph-toggle-right');
+                    icon.classList.replace('text-gray-400', 'text-blue-400');
+                  }
+                }
+              }
+              
+              if (state.filterShowAirports !== undefined) {
+                filterShowAirports = state.filterShowAirports;
+                if (filterShowAirports) {
+                  const icon = document.getElementById('toggle-airports-icon');
+                  if (icon) {
+                    icon.classList.replace('ph-toggle-left', 'ph-toggle-right');
+                    icon.classList.replace('text-gray-400', 'text-blue-400');
+                  }
+                  airportsLayer.setVisible(true);
+                  loadAirports();
+                }
+              }
+              
+              // Restore layer visibility
+              if (state.cityLightsVisible) {
+                cityLightsLayer.setVisible(true);
+                const icon = document.getElementById('toggle-vis-citylights');
+                if (icon) {
+                  icon.classList.replace('ph-circle', 'ph-check-circle');
+                  icon.classList.replace('text-gray-500', 'text-yellow-400');
+                }
+              }
+              
+              // Restore azan settings
+              if (state.azanEnabled) {
+                azanEnabled = true;
+                const btn = document.getElementById('azan-enable-btn');
+                const label = document.getElementById('azan-label');
+                const selector = document.getElementById('azan-selector');
+                if (btn && label) {
+                  label.innerText = 'Azan Enabled';
+                  btn.classList.add('bg-green-600/30', 'border-green-500/50', 'text-green-400');
+                  btn.classList.remove('bg-white/5', 'border-white/10', 'text-white');
+                }
+                if (selector) selector.classList.remove('hidden');
+              }
+              
+              if (state.selectedAzanSound) {
+                selectedAzanSound = state.selectedAzanSound;
+                const select = document.getElementById('azan-sound');
+                if (select) select.value = selectedAzanSound;
+              }
+              
+              console.log('✅ App state restored');
+              updateUITranslations();
+            }
+          } catch (e) {
+            console.error('Failed to load app state:', e);
+          }
+        },
+        
+        save() {
+          try {
+            const state = {
+              language: currentLang,
+              flightIconSize: flightIconSize,
+              filterShowNumbers: filterShowNumbers,
+              filterShowAirports: filterShowAirports,
+              filterStraightLines: filterStraightLines,
+              cityLightsVisible: cityLightsLayer.getVisible(),
+              metarVisible: metarLayer.getVisible(),
+              sigmetVisible: sigmetLayer.getVisible(),
+              lightningVisible: lightningLayer.getVisible(),
+              azanEnabled: azanEnabled,
+              selectedAzanSound: selectedAzanSound,
+              timestamp: Date.now(),
+            };
+            localStorage.setItem('now_app_state', JSON.stringify(state));
+          } catch (e) {
+            console.error('Failed to save app state:', e);
+          }
+        }
+      };
+
+      // Auto-save state periodically
+      setInterval(() => AppState.save(), 30000); // Save every 30 seconds
+      
+      // Save on page unload
+      window.addEventListener('beforeunload', () => AppState.save());
+      
+      // Load saved state AFTER DOM is ready
+      document.addEventListener('DOMContentLoaded', () => {
+        AppState.load();
+        console.log('NOW App v2.0 - All features loaded');
+      });
+    </script>
+  </body>
+</html>
